@@ -1,8 +1,9 @@
-// Wall video link, window side (docs/WALL-VIDEO.md). LiveStage's preview picture arrives as stamped JPEG frames on
+// Wall video link, window side (docs/WALL-VIDEO.md). LiveStage's wall picture (program by default) arrives as stamped JPEG frames on
 // /api/wall and replaces the LED wall picture; the window shows each frame as soon as it is decoded and draws the lights
 // as they were when that frame was rendered (its stamp, mapped to this clock), so a light cue lands with its frame.
 // Nothing of this exists until the engine reports a connected sender (runtime.wall): syncWall() is then the only extra
 // work in a paint, and Stage.update/animate each check one property. No sender, no socket, no history, no uploads.
+// Only the operator's switch (wall.video.enable) stops a window drawing the stream; armed output does not.
 const clock=()=>performance.timeOrigin+performance.now();
 const HISTORY_MS=1000,STALE_MS=1000,HALF_TICK=1000/60,LINGER_MS=10000;
 // Called from each paint with the merged runtime. Returns the receiver to keep (or null).
@@ -30,11 +31,12 @@ export class LightHistory{
 }
 class WallView{
  constructor(stage,host,command){
-  Object.assign(this,{stage,command,history:new LightHistory(),closed:false,ws:null,on:null,armed:false,source:false,hello:null,offset:0,manual:0,probe:{enabled:false,threshold:.5},
+  Object.assign(this,{stage,command,history:new LightHistory(),closed:false,ws:null,on:null,enabled:true,source:false,hello:null,offset:0,manual:0,probe:{enabled:false,threshold:.5},
    live:false,decoding:false,pending:null,ready:null,last:null,lastFrameAt:0,shown:[],samples:[],batch:[],sync:[],pingId:0,viewOffset:0,lastOpen:0,gone:0,errors:0,skipped:0,ticks:0});
   const el=this.el=document.createElement('div');el.className='wall-readout';
-  el.innerHTML='<span class="wall-text">Wall video · connecting</span><label title="Manual light offset in ms (−200…+200), added to the measured latency. Positive = lights later. Saved on this computer."><span>Lights</span><input type="number" min="-200" max="200" step="5" value="0" aria-label="Wall video light offset in ms"><span>ms</span></label>';
-  this.text=el.querySelector('.wall-text');this.input=el.querySelector('input');host.append(el);
+  el.innerHTML='<button type="button" class="wall-switch" aria-pressed="true" title="Wall video on this computer: on draws LiveStage\'s wall picture here with the lights delayed to match; off shows the LED wall media and live lights. Saved on this computer.">On</button><span class="wall-text">Wall video · connecting</span><label title="Manual light offset in ms (−200…+200), added to the measured latency. Positive = lights later. Saved on this computer."><span>Lights</span><input type="number" min="-200" max="200" step="5" value="0" aria-label="Wall video light offset in ms"><span>ms</span></label>';
+  this.text=el.querySelector('.wall-text');this.input=el.querySelector('input');this.switch=el.querySelector('.wall-switch');host.append(el);
+  this.switch.onclick=()=>this.command?.('wall.video.enable',{enabled:!this.enabled}).catch(()=>{});
   this.input.onchange=()=>{const v=Math.max(-200,Math.min(200,Math.round(+this.input.value||0)));this.input.value=v;this.command?.('wall.video.offset',{ms:v}).catch(()=>{this.input.value=this.manual})};
   this.onVisible=()=>this.report();document.addEventListener('visibilitychange',this.onVisible);
   this.timer=setInterval(()=>{try{this.housekeep()}catch(e){console.error('Wall video',e)}},250);this.open();
@@ -46,19 +48,21 @@ class WallView{
   ws.onclose=()=>{if(this.ws!==ws)return;this.ws=null;this.on=null;this.stop()};
  }
  send(m){if(this.ws?.readyState===1)this.ws.send(JSON.stringify(m))}
- runtime(r){this.armed=!!r.output?.armed;this.hello=r.wall??this.hello;if(r.wall){this.source=true;this.gone=0}else{this.source=false;this.gone||=performance.now()}this.report()}
- // Showing = this window draws the stream: a sender, output not armed, the stage visible. The server counts these as viewers.
- showing(){return this.source&&!this.armed&&!this.stage.paused&&!document.hidden&&this.ws?.readyState===1}
+ runtime(r){this.hello=r.wall??this.hello;if(r.wall){this.source=true;this.gone=0}else{this.source=false;this.gone||=performance.now()}this.report()}
+ // Showing = this window draws the stream: a sender, the switch on, the stage visible (armed or not). The server counts
+ // these as viewers.
+ showing(){return this.source&&this.enabled&&!this.stage.paused&&!document.hidden&&this.ws?.readyState===1}
  report(){const on=this.showing();if(on===this.on)return;this.on=on;this.send({t:'view',on});if(!on)this.stop()}
  control(m){
-  if(m.t==='hello'){this.manual=m.manual??0;this.probe=m.probe??this.probe;this.paintInput()}
+  if(m.t==='hello'){this.manual=m.manual??0;this.enabled=m.enabled!==false;this.probe=m.probe??this.probe;this.paintInput();this.report()}
+  else if(m.t==='enabled'){this.enabled=!!m.on;this.paintInput();this.report()}
   else if(m.t==='source'){if(m.hello)this.hello={connected:true,...m.hello}}
   else if(m.t==='sync')this.offset=m.offset??0;
   else if(m.t==='manual'){this.manual=m.ms;this.paintInput()}
   else if(m.t==='probe'){this.probe={enabled:m.enabled,threshold:m.threshold};this.lastLuma=null;this.lit=null}
   else if(m.t==='pong'&&typeof m.v==='number'){const at=clock(),rtt=at-m.v;this.sync.push({at,rtt,off:m.s-(m.v+rtt/2)});while(this.sync.length>1&&at-this.sync[0].at>10000)this.sync.shift();this.viewOffset=best(this.sync)?.off??0}
  }
- paintInput(){if(document.activeElement!==this.input)this.input.value=this.manual}
+ paintInput(){if(document.activeElement!==this.input)this.input.value=this.manual;this.switch.textContent=this.enabled?'On':'Off';this.switch.setAttribute('aria-pressed',String(this.enabled));this.el.classList.toggle('off',!this.enabled);this.paintReadout()}
  // Binary: a frame. Decoded one at a time; frames that arrive meanwhile replace each other, so only the newest waits.
  frame(buf){
   if(!this.on)return;const h=parseHeader(buf);if(!h||h.version!==1)return;this.lastFrameAt=performance.now();
@@ -98,7 +102,7 @@ class WallView{
   const prev=this.lit;this.lit=lit;if(!prev)return;let up=false,down=false;for(const id of lit)if(!prev.has(id)){up=true;break}for(const id of prev)if(!lit.has(id)){down=true;break}
   if(up)this.send({t:'step',kind:'light',up:true,at});if(down)this.send({t:'step',kind:'light',up:false,at});
  }
- // The feed stopped, output was armed or the window stopped showing it: lights go live again, the wall back to its media.
+ // The feed stopped, the switch went off or the window stopped showing it: lights go live again, the wall back to its media.
  stop(){
   this.ready?.bmp.close();this.ready=null;this.pending=null;if(!this.live)return;this.live=false;
   const latest=this.history.latest();this.history.clear();this.stage.wall=null;this.stage.snap=false;if(latest){this.stage.frames=latest;this.stage.dirty=true}
@@ -118,10 +122,10 @@ class WallView{
  paintReadout(){
   let t;
   if(!this.source)t='Wall video · sender gone';
-  else if(this.armed)t='Wall video · paused while output is armed';
+  else if(!this.enabled)t='Wall video · off';
   else if(!this.live)t='Wall video: no feed';
   else{const s=median(this.samples.map(x=>x.v)),n=this.shown.length,fps=n>1?(n-1)/((this.shown[n-1]-this.shown[0])/1000):0,h=this.last;
-   t=`Wall video · ${Math.round(fps)} fps${h?` · ${h.width}×${h.height}`:''}${s?` · latency ${Math.round(s.median)} ms ±${Math.round(s.jitter)} · lights +${Math.round(s.median+this.manual)} ms`:''}`}
+   const src=this.hello?.source;t=`Wall video${src?' · '+src:''} · ${Math.round(fps)} fps${h?` · ${h.width}×${h.height}`:''}${s?` · latency ${Math.round(s.median)} ms ±${Math.round(s.jitter)} · lights +${Math.round(s.median+this.manual)} ms`:''}`}
   if(this.text.textContent!==t)this.text.textContent=t;this.el.classList.toggle('live',this.live);if(this.el.hidden!==!!this.stage.paused)this.el.hidden=!!this.stage.paused;
  }
  close(){this.closed=true;clearInterval(this.timer);document.removeEventListener('visibilitychange',this.onVisible);this.stop();const ws=this.ws;this.ws=null;try{ws?.close()}catch{}this.el.remove()}

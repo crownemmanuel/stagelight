@@ -695,11 +695,12 @@ export class Engine{
   const ms=codeTiming(p.code);if(ms!==null&&ms>CODE_LIMITS.frameMs/3)warnings.push(`One frame takes ${ms} ms: keep it well under ${CODE_LIMITS.frameMs} ms or the effect will be skipped under load.`);
   return {ok:true,fixtures:ids.length,movingHeads:movers,sets:[...sets],ms,budgetMs:CODE_LIMITS.frameMs,frames,warnings,note:'Sampled values before master, blackout and each fixture\'s own limits. Nothing was sent or saved.'};
  }
- // Wall video link (docs/WALL-VIDEO.md): server.mjs attaches the link as this.wall. Not show data: the light offset is
+ // Wall video link (docs/WALL-VIDEO.md): server.mjs attaches the link as this.wall. Not show data: the switch and light offset are
  // kept per computer in <data>/wall-video.json, and nothing here changes lighting or output.
  wallCommand(name,args){const w=this.wall;
   if(!w)return name==='wall.video.status'?{listening:false,connected:false,feed:'off',note:'The wall video link is not running in this engine (LIGHTS_WALL_PORT=off, or a test engine).'}:(()=>{throw Error('The wall video link is not running in this engine')})();
   if(name==='wall.video.offset'){const before=w.manual;w.setManual(args.ms);if(w.manual!==before)this.log(`Wall video light offset ${w.manual>0?'+':''}${w.manual} ms`)}
+  if(name==='wall.video.enable'){const before=w.enabled;w.setEnabled(args.enabled);if(w.enabled!==before)this.log(`Wall video ${w.enabled?'on':'off'}`)}
   if(name==='wall.video.probe'){w.setProbe(args);this.log(`Wall video sync probe ${w.probe.enabled?'on':'off'}`)}
   return w.status()}
  outputStatus(){const s=this.show.settings,o=this.output.status();return {armed:o.armed,sending:o.armed&&!o.failing,failing:!!o.failing,recovering:!!o.recovering,sendErrors:o.sendErrors??0,source:s.source,target:s.target,port:s.port??6454,mappings:copy(s.mappings),packets:o.packets,lastSent:o.lastSent,lastError:o.lastError,armedAt:o.armedAt??null,receiver:o.receiver,interfaces:o.interfaces,lastCheck:this.lastCheck??null,note:o.armed&&o.failing?'Armed, but packets are not getting out ('+(o.lastError??'unknown error')+'). Output stays armed and retries every second: check the lighting network cable and adapter.':o.armed?'Sending Art-Net. ArtDMX has no acknowledgment, so watch the rig.':'Output is disarmed: nothing is sent to the rig. Arm output (output.arm) to send Art-Net.'}}

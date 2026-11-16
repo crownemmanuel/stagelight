@@ -91,12 +91,19 @@ test('Relay: the sender hears hello and viewers, frames reach showing windows by
   v.ws.json({t:'view',on:false});await until(()=>s.state.viewers===0);const sent=s.state.sent;await wait(120);assert.ok(s.state.sent-sent<=2);
  }finally{s?.stop();r.close()}
 });
-test('Relay: armed output means viewers 0, hello armed:true and no frames to the windows; a new sender replaces the old',async()=>{
+test('Relay: armed output keeps the stream (hello says armed); only the switch stops it, saved per computer; a new sender replaces the old',async()=>{
  const r=await rig();let a,b;try{
-  const v=await r.view();a=await startSender({port:r.link.port,fps:50});v.ws.json({t:'view',on:true});await until(()=>a.state.viewers===1);
-  r.arm(true);await until(()=>a.state.hello?.armed===true&&a.state.viewers===0,2000);
-  const n=v.got.filter(Buffer.isBuffer).length;a.state.viewers=1;await wait(150);assert.equal(v.got.filter(Buffer.isBuffer).length,n,'nothing is relayed while armed, even if the sender keeps sending');
-  r.arm(false);await until(()=>a.state.hello?.armed===false&&a.state.viewers===1,2000);
+  const v=await r.view();a=await startSender({port:r.link.port,fps:50,hello:{source:'program'}});v.ws.json({t:'view',on:true});await until(()=>a.state.viewers===1);
+  await until(()=>r.link.source?.hello?.source==='program');
+  r.arm(true);await until(()=>a.state.hello?.armed===true,2000);assert.equal(a.state.viewers,1,'armed output does not change viewers');
+  const n=v.got.filter(Buffer.isBuffer).length;await wait(150);assert.ok(v.got.filter(Buffer.isBuffer).length>n,'frames are still relayed while armed');
+  r.arm(false);await until(()=>a.state.hello?.armed===false,2000);
+  // The operator's switch: off means viewers 0 and nothing relayed, told to the windows and saved; on brings it back.
+  r.link.setEnabled(false);await until(()=>a.state.viewers===0&&v.got.some(m=>m.t==='enabled'&&m.on===false));
+  const m=v.got.filter(Buffer.isBuffer).length;await wait(150);assert.equal(v.got.filter(Buffer.isBuffer).length,m,'nothing is relayed while switched off');
+  assert.equal(r.link.status().enabled,false);assert.match(r.link.status().feed,/^off/);assert.equal(JSON.parse(fs.readFileSync(path.join(r.dir,'wall-video.json'))).enabled,false);
+  assert.equal(new WallLink({dataDir:r.dir}).enabled,false,'the switch is remembered on this computer');
+  r.link.setEnabled(true);await until(()=>a.state.viewers===1);
   b=await startSender({port:r.link.port,fps:50,hello:{scene:'Second'}});await until(()=>a.state.closed);assert.equal(r.link.counts.senders,2);
   await until(()=>r.link.source?.hello?.scene==='Second');assert.equal(r.link.status().sender.hello.scene,'Second');
   b.stop();await until(()=>!r.link.source);assert.equal(r.link.status().feed,'no sender');await until(()=>v.got.some(m=>m.t==='source'&&m.connected===false));
@@ -117,6 +124,7 @@ test('Engine: wall.video.* commands read and set the link; runtime carries the t
  await assert.rejects(e.command('wall.video.offset',{ms:500}),/./,'the schema limits the offset');
  const r=await rig();try{
   e.wall=r.link;assert.equal((await e.command('wall.video.offset',{ms:-25})).manual,-25);
+  assert.equal((await e.command('wall.video.enable',{enabled:false})).enabled,false);assert.equal((await e.command('wall.video.enable',{enabled:true})).enabled,true);
   const p=await e.command('wall.video.probe',{enabled:true,threshold:.4});assert.equal(p.probe.enabled,true);assert.equal(p.probe.threshold,.4);
   e.tick();const rt=e.runtime();assert.equal(typeof rt.at,'number');assert.ok(Math.abs(rt.at-clockNow())<1000);assert.equal('wall' in rt,false,'no wall field without a sender');
   e.wallSource={connected:true,app:'LiveStage'};assert.deepEqual(e.runtime().wall,{connected:true,app:'LiveStage'});
@@ -128,5 +136,5 @@ test('MCP exposes the wall video tools; status is read-only',async()=>{
  const child=spawn(process.execPath,[path.resolve('mcp/server.mjs')],{stdio:['pipe','pipe','inherit']});let out='';child.stdout.on('data',d=>out+=d);
  child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})+'\n');while(!out.includes('\n'))await wait(20);child.kill();
  const tools=JSON.parse(out.split('\n')[0]).result.tools,by=n=>tools.find(t=>t.name===n);
- assert.equal(by('lights_wall_video_status').annotations.readOnlyHint,true);assert.ok(by('lights_wall_video_offset').inputSchema.properties.ms);assert.ok(by('lights_wall_video_probe').inputSchema.properties.threshold);
+ assert.equal(by('lights_wall_video_status').annotations.readOnlyHint,true);assert.equal(by('lights_wall_video_enable').annotations.readOnlyHint,false);assert.ok(by('lights_wall_video_enable').inputSchema.properties.enabled);assert.ok(by('lights_wall_video_offset').inputSchema.properties.ms);assert.ok(by('lights_wall_video_probe').inputSchema.properties.threshold);
 });

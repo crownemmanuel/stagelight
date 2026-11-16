@@ -1,10 +1,10 @@
-// Wall video link, StageLight side (docs/WALL-VIDEO.md). LiveStage streams its PREVIEW picture as stamped JPEG frames
+// Wall video link, StageLight side (docs/WALL-VIDEO.md). LiveStage streams its wall picture (program by default) as stamped JPEG frames
 // to ws://<host>:LIGHTS_WALL_PORT/wall/in; this relays them unchanged to StageLight's own windows on
 // ws://127.0.0.1:<LIGHTS_PORT>/api/wall, keeps the clocks of the two apps related (ping/pong, min-rtt offset) and
 // gathers what the windows measure (latency of each drawn frame, the sync probe). The windows delay their light
 // rendering by each frame's latency; nothing here touches lighting, output or the show.
-// Rehearsal only and free when idle: with no sender connected there is no timer, and with no window watching
-// LiveStage is told viewers n:0 and stops capturing.
+// Free when idle: with no sender connected there is no timer. Only the operator's switch (enabled, saved per computer)
+// stops the stream being drawn; armed output does not.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -38,7 +38,7 @@ const r1=v=>v==null||!Number.isFinite(v)?null:Math.round(v*10)/10;
 const loopback=a=>a==='127.0.0.1'||a==='::1'||a==='::ffff:127.0.0.1';
 const clean=(v,n=100)=>typeof v==='string'?v.slice(0,n):undefined,num=v=>typeof v==='number'&&Number.isFinite(v)?v:undefined;
 function cleanHello(h){const wall=Array.isArray(h.wall)&&h.wall.length===2&&h.wall.every(x=>Number.isFinite(x))?h.wall.map(Number):undefined;
- const o={app:clean(h.app,40),version:clean(h.version,40),protocol:num(h.protocol),width:num(h.width),height:num(h.height),fps:num(h.fps),scene:clean(h.scene,120),wall};
+ const o={app:clean(h.app,40),version:clean(h.version,40),source:clean(h.source,20),protocol:num(h.protocol),width:num(h.width),height:num(h.height),fps:num(h.fps),scene:clean(h.scene,120),wall};
  return Object.fromEntries(Object.entries(o).filter(([,v])=>v!==undefined))}
 // Pairs each video luma step with the light step of the same direction drawn nearest to it by the same window.
 export function pairSteps(steps,limit=8){
@@ -50,8 +50,8 @@ export function pairSteps(steps,limit=8){
 export class WallLink{
  constructor({port=1455,host='0.0.0.0',version='0.0.0',dataDir=null,armed=()=>false,allowed=()=>false,log=()=>{},onLive=()=>{},onSource=()=>{},now=clockNow}={}){
   Object.assign(this,{port,host,version,armed,allowed,log,onLive,onSource,now});
-  this.file=dataDir?path.join(dataDir,'wall-video.json'):null;this.manual=0;
-  try{if(this.file&&fs.existsSync(this.file)){const m=Number(JSON.parse(fs.readFileSync(this.file,'utf8')).manual);if(Number.isFinite(m))this.manual=Math.max(-MANUAL_LIMIT,Math.min(MANUAL_LIMIT,m))}}catch{}
+  this.file=dataDir?path.join(dataDir,'wall-video.json'):null;this.manual=0;this.enabled=true;
+  try{if(this.file&&fs.existsSync(this.file)){const saved=JSON.parse(fs.readFileSync(this.file,'utf8')),m=Number(saved.manual);if(Number.isFinite(m))this.manual=Math.max(-MANUAL_LIMIT,Math.min(MANUAL_LIMIT,m));if(saved.enabled===false)this.enabled=false}}catch{}
   this.listening=false;this.error=null;this.server=null;this.source=null;this.views=new Set();this.viewSeq=0;this.reported=null;this.live=false;
   this.counts={received:0,relayed:0,invalid:0,senderGaps:0,viewDrops:0,refused:0,senders:0};this.arrivals=[];this.latency=[];this.last=null;this.lastFrameAt=0;
   this.sync=new ClockSync();this.offset=null;this.probe={enabled:false,threshold:.5,steps:[]};
@@ -96,7 +96,7 @@ export class WallLink{
   const h=parseFrame(buf);if(!h||h.version!==PROTOCOL||!h.width||!h.height||!Number.isFinite(h.stamp)){this.counts.invalid++;return}
   const at=this.now();this.counts.received++;if(this.last&&h.seq>this.last.seq+1)this.counts.senderGaps+=h.seq-this.last.seq-1;
   this.last={...h,at};this.lastFrameAt=at;this.arrivals.push({at,bytes:buf.length});while(this.arrivals.length&&at-this.arrivals[0].at>2000)this.arrivals.shift();
-  if(this.armed())return;
+  if(!this.enabled)return;
   let sent=0;for(const v of this.views){if(!v.on)continue;if(v.ws.bufferedAmount>512*1024){this.counts.viewDrops++;continue}if(v.ws.send(buf))sent++}
   if(sent){this.counts.relayed+=sent;this.setLive(true)}
  }
@@ -104,7 +104,7 @@ export class WallLink{
  // Every 250 ms while a sender is connected: armed changes, viewer count, a stopped feed, the clock ping and stats.
  housekeep(src){
   const at=this.now();src.ticks++;
-  if(this.armed()!==src.armed){this.sendHello(src);this.reportViewers()}
+  if(this.armed()!==src.armed)this.sendHello(src);
   if(this.live&&at-this.lastFrameAt>1000)this.setLive(false);
   if(src.ticks%4)return;
   this.ping(src);this.reportViewers();
@@ -115,14 +115,14 @@ export class WallLink{
   const l=spread(this.latency.map(x=>x.v)),n=this.arrivals.length,span=n>1?(this.arrivals[n-1].at-this.arrivals[0].at)/1000:0;
   return {fps:r1(n>1&&span>0?(n-1)/span:0),latency:r1(l?.median),jitter:r1(l?.jitter),delay:l?r1(l.median+this.manual):null,offset:this.offset?r1(this.offset.offset):null};
  }
- viewerCount(){if(this.armed())return 0;let n=0;for(const v of this.views)if(v.on)n++;return n}
+ viewerCount(){if(!this.enabled)return 0;let n=0;for(const v of this.views)if(v.on)n++;return n}
  reportViewers(force=false){const n=this.viewerCount();if(!this.source||(!force&&n===this.reported))return;this.reported=n;this.source.ws.json({t:'viewers',n})}
  // A StageLight window's socket (server.mjs checks host and origin before handing it here).
  view(req,socket,head){
   const ws=upgrade(req,socket,head,{maxMessage:64*1024});if(!ws)return;const v={ws,id:++this.viewSeq,on:false};this.views.add(v);
   ws.on('message',(data,binary)=>{if(!binary)try{this.fromView(v,data)}catch{}});
   ws.on('close',()=>{this.views.delete(v);if(v.on)this.reportViewers()});ws.on('error',()=>{});
-  ws.json({t:'hello',protocol:PROTOCOL,view:v.id,manual:this.manual,probe:{enabled:this.probe.enabled,threshold:this.probe.threshold}});
+  ws.json({t:'hello',protocol:PROTOCOL,view:v.id,enabled:this.enabled,manual:this.manual,probe:{enabled:this.probe.enabled,threshold:this.probe.threshold}});
   if(this.source){ws.json({t:'source',connected:true,hello:this.source.hello});if(this.offset)ws.json({t:'sync',offset:r1(this.offset.offset*100)/100,rtt:r1(this.offset.rtt*100)/100})}
  }
  fromView(v,text){
@@ -135,23 +135,25 @@ export class WallLink{
  toViews(m){const s=JSON.stringify(m);for(const v of this.views)v.ws.send(s)}
  sourceInfo(){return this.source?{connected:true,...(this.source.hello??{})}:null}
  setManual(ms){
-  this.manual=Math.max(-MANUAL_LIMIT,Math.min(MANUAL_LIMIT,Math.round(ms)));this.toViews({t:'manual',ms:this.manual});
-  if(this.file)try{fs.mkdirSync(path.dirname(this.file),{recursive:true});fs.writeFileSync(this.file,JSON.stringify({manual:this.manual})+'\n')}catch(e){this.log('Wall video: could not save the light offset: '+e.message)}
+  this.manual=Math.max(-MANUAL_LIMIT,Math.min(MANUAL_LIMIT,Math.round(ms)));this.toViews({t:'manual',ms:this.manual});this.save();
   return this.manual;
  }
+ // The operator's switch: off, no window draws the stream (lights go live) and viewers read 0. Saved per computer.
+ setEnabled(on){this.enabled=!!on;this.toViews({t:'enabled',on:this.enabled});this.reportViewers();if(!this.enabled)this.setLive(false);this.save();return this.enabled}
+ save(){if(this.file)try{fs.mkdirSync(path.dirname(this.file),{recursive:true});fs.writeFileSync(this.file,JSON.stringify({manual:this.manual,enabled:this.enabled})+'\n')}catch(e){this.log('Wall video: could not save its settings: '+e.message)}}
  setProbe({enabled,threshold}){if(enabled!==undefined){this.probe.enabled=enabled;if(enabled)this.probe.steps=[]}if(threshold!==undefined)this.probe.threshold=threshold;this.toViews({t:'probe',enabled:this.probe.enabled,threshold:this.probe.threshold})}
  status(){
   const at=this.now(),s=this.stats(at),last=this.last,src=this.source,showing=[...this.views].filter(v=>v.on).length,bytes=this.arrivals.reduce((a,x)=>a+x.bytes,0),n=this.arrivals.length,span=n>1?(this.arrivals[n-1].at-this.arrivals[0].at)/1000:0;
   return {
    listening:this.listening,port:this.port,ingest:`ws://<this Mac>:${this.port}/wall/in`,relay:'/api/wall',...(this.error?{error:this.error}:{}),
-   connected:!!src,feed:this.live?'live':src?(last&&at-this.lastFrameAt<1000?'arriving, no window showing it':'no feed'):'no sender',
+   connected:!!src,enabled:this.enabled,feed:!this.enabled?'off (switched off in StageLight)':this.live?'live':src?(last&&at-this.lastFrameAt<1000?'arriving, no window showing it':'no feed'):'no sender',
    sender:src?{address:src.address,connectedAt:src.connectedAt,hello:src.hello}:null,armed:this.armed(),
    viewers:{windows:this.views.size,showing,reported:this.reported??0},
    fps:s.fps,latency:s.latency,jitter:s.jitter,delay:s.delay,manual:this.manual,offset:s.offset,rtt:this.offset?r1(this.offset.rtt*100)/100:null,
    frames:{...this.counts},bytesPerSecond:Math.round(n>1&&span>0?bytes/span:0),
    last:last?{seq:last.seq,width:last.width,height:last.height,codec:last.codec===2?'webp':'jpeg',frozen:!!(last.flags&1),noScene:!!(last.flags&2),bytes:last.bytes,ageMs:Math.round(at-last.at),senderMs:r1(last.sentAt-last.stamp)}:null,
    probe:{enabled:this.probe.enabled,threshold:this.probe.threshold,steps:pairSteps(this.probe.steps)},
-   note:'latency = median over 2 s of shownAt − (stamp − offset) as drawn by the windows; delay = latency + manual (positive manual = lights later). Rehearsal only: frames are not drawn and viewers read 0 while output is armed.'
+   note:'latency = median over 2 s of shownAt − (stamp − offset) as drawn by the windows; delay = latency + manual (positive manual = lights later). Only the enabled switch stops the stream; it is drawn whether or not output is armed. Visualizer only: it never changes what the rig receives.'
   };
  }
  close(){for(const v of this.views)v.ws.terminate();this.views.clear();if(this.source){const s=this.source;s.ws.terminate();this.dropSource(s)}try{this.server?.close()}catch{}}
