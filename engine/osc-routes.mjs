@@ -49,6 +49,7 @@ export function triggerSummary(show,t){
   case 'page.back':return 'Back';case 'cue.stop':return 'Stop';case 'override.release':return 'Clear changes';
   case 'blackout.set':return a.enabled?'Blackout on':'Blackout off';case 'master.set':return `Master ${Math.round((a.value??0)*100)}%`;
   case 'ledwall.set':return 'LED wall · '+(a.media??'off');case 'scene.go':return 'Scene · '+(show.scenes?.find(s=>s.id===a.id)?.name??a.id);case 'scene.release':return 'Release scene';case 'cue.play':return 'Play '+(show.cues.find(c=>c.id===a.id)?.name??a.id);
+  case 'masters.trigger':{const slots=show.masters?.slots??[],i=slots.findIndex(x=>x.id===a.slot),m=slots[i],cue=m&&show.cues.find(c=>c.id===m.cue);return `${a.down===false?'Let go of':'Press'} master ${i>=0?i+1:a.slot}${cue?` · ${cue.name}`:''}${m?` (${m.action??'flash'})`:''}`}
   default:return t.command;
  }
 }

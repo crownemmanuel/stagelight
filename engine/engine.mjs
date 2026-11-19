@@ -58,7 +58,7 @@ export class Engine{
  constructor({dataDir,showsDir,output,clock=()=>performance.now()/1000,keepAwake=!output&&process.platform==='darwin'}={}){
   this.awakeEnabled=keepAwake;this.awake=null;this.dir=dataDir;this.clock=clock;this.logs=[];this.output=output??new Output(m=>this.log(m));this.show=defaults();const seed=new URL('../show-template.json',import.meta.url);if(fs.existsSync(seed)){this.show=migrate(JSON.parse(fs.readFileSync(seed,'utf8')));validateShow(this.show)}
   if(dataDir){fs.mkdirSync(dataDir,{recursive:true});const file=path.join(dataDir,'show.json');if(fs.existsSync(file)){const raw=JSON.parse(fs.readFileSync(file,'utf8')),added=!raw.pages;this.show=migrate(raw);validateShow(this.show);if(added)this.save()}else this.save();}
-  this.layers=[];this.kills=new Map();this.killVersion=0;this.highlight=false;this.find=null;this.scene=null;this.flashes=new Map();this.bumps=new Map();this.tempo={bpm:null,source:null,taps:[],anchor:null};this.levels=new Map();this.faderOwned=new Set();this.mods=null;this.soundHolds=new Map();this.agents=new Map();this.net={in:[],out:[],count:{in:0,out:0,rejected:0},listener:{listening:false},presets:{}};this.looks=new Map();this.presetBursts=new Map();this.presetAsks=new Map();this.sendHook=null;this.onNetworkChange=null;this.selection={ids:[],group:'backlights',revision:0};this.lampCommands=new Map();this.revision=1;this.playback=null;this.overrides={};this.fx=[];this.master=1;this.blackout=false;this.held=null;this.fading=null;this.transition=null;this.stack=null;this.release=null;this.programmed=null;this.raw=null;this.preview=null;this.previewFrames=null;this.blind=false;this.blindOverrides={};this.blindRelease=null;this.blindStates=null;this.fxPreview=null;this.requests=new Map();this.listeners=new Set();this.tickCount=0;this.dropped=0;this.lastTick=null;this.undo=[];this.undoShow=null;this.frames=render(this.show,null,0);onEffectError(m=>this.log(m));this.log('Engine ready in preview. Physical output is disarmed.');
+  this.layers=[];this.kills=new Map();this.killVersion=0;this.highlight=false;this.find=null;this.scene=null;this.flashes=new Map();this.bumps=new Map();this.tempo={bpm:null,source:null,taps:[],anchor:null};this.levels=new Map();this.faderOwned=new Set();this.mods=null;this.soundHolds=new Map();this.triggerHolds=new Map();this.agents=new Map();this.net={in:[],out:[],count:{in:0,out:0,rejected:0},listener:{listening:false},presets:{}};this.looks=new Map();this.presetBursts=new Map();this.presetAsks=new Map();this.sendHook=null;this.onNetworkChange=null;this.selection={ids:[],group:'backlights',revision:0};this.lampCommands=new Map();this.revision=1;this.playback=null;this.overrides={};this.fx=[];this.master=1;this.blackout=false;this.held=null;this.fading=null;this.transition=null;this.stack=null;this.release=null;this.programmed=null;this.raw=null;this.preview=null;this.previewFrames=null;this.blind=false;this.blindOverrides={};this.blindRelease=null;this.blindStates=null;this.fxPreview=null;this.requests=new Map();this.listeners=new Set();this.tickCount=0;this.dropped=0;this.lastTick=null;this.undo=[];this.undoShow=null;this.frames=render(this.show,null,0);onEffectError(m=>this.log(m));this.log('Engine ready in preview. Physical output is disarmed.');
   // Show safety (docs/SHOW-SAFETY.md): the lock survives a restart; an unclean live-state file becomes an offer to resume.
   this.versions=new Versions(dataDir,()=>this.clock());this.live=new LiveState(dataDir);
   // Show files: savedRevision is the revision last saved to or opened from the current file; any other revision is unsaved.
@@ -321,6 +321,16 @@ export class Engine{
   if(slot.sound?.mode==='step'){try{this.stepMaster(id)}catch{}return}
   if(held)clearTimeout(held);else this.masterTrigger(id,true);
   const timer=setTimeout(()=>{this.soundHolds.delete(id);try{this.masterTrigger(id,false);this.safeTick();this.mods?.changed()}catch(e){this.log('Sound trigger: '+e.message)}},hold);timer.unref?.();this.soundHolds.set(id,timer);
+ }
+ // A named trigger presses a master once (trigger.fire with command masters.trigger). go restarts its cue on every fire,
+ // toggle flips, pause/release act as their key. A flash has no key to let go of, so a fire is a hit: down, then up after
+ // the slot's sound holdMs (default 150 ms); another fire during the hold extends it. down:false lets go, like a key up.
+ triggerMaster(id,down=true){
+  const slot=this.show.masters.slots.find(x=>x.id===id);if(!slot)throw Error('Unknown master '+id);
+  if(!down){const t=this.triggerHolds.get(id);if(t){clearTimeout(t);this.triggerHolds.delete(id)}this.masterTrigger(id,false);return}
+  if(slot.action!=='flash'){this.masterTrigger(id,true);return}
+  const held=this.triggerHolds.get(id);if(held)clearTimeout(held);else this.masterTrigger(id,true);
+  const timer=setTimeout(()=>{this.triggerHolds.delete(id);try{this.masterTrigger(id,false);this.safeTick()}catch(e){this.log('Trigger: '+e.message)}},slot.sound?.holdMs??150);timer.unref?.();this.triggerHolds.set(id,timer);
  }
  // An edited cue that is running: its copy becomes the saved cue, keeping its clock, so the change shows on the rig without
  // a re-GO (2026-11-01: a running cue kept its old values until GO). A Note step chase keeps its position.
@@ -944,6 +954,7 @@ export class Engine{
    case 'trigger.delete':this.update(s=>{s.triggers=s.triggers.filter(t=>t.id!==args.id)});break;
    case 'trigger.fire':{const t=this.show.triggers.find(t=>t.id===args.id);if(!t)throw Error('Unknown trigger');if(args.requestId&&this.requests.has(args.requestId))return {ok:true,duplicate:true,runtime:this.runtime()};
     if(args.requestId){this.requests.set(args.requestId,this.clock());if(this.requests.size>1000)this.requests.delete(this.requests.keys().next().value)}
+    if(t.command==='masters.trigger'){this.triggerMaster(t.args.slot,t.args.down!==false);created={trigger:t.id,command:t.command,slot:t.args.slot};break}
     const r=await this.command(t.command,copy(t.args??{}),{lean:true});created={trigger:t.id,command:t.command,...(r.created?{result:r.created}:{})};break;}
    case 'target.save':this.update(s=>this.upsert(s.targets,args.target));break;
    case 'target.delete':this.update(s=>{s.targets=s.targets.filter(t=>t.id!==args.id);for(const p of s.pages)for(const e of p.cues)if(e.send){e.send=e.send.filter(x=>x.target!==args.id);if(!e.send.length)delete e.send}});this.looks.delete(args.id);delete this.net.presets[args.id];break;
@@ -988,7 +999,12 @@ export class Engine{
     if(args.name&&existing)cue.name=args.name;
     let entry;this.update(s=>{this.upsert(s.cues,cue);if(args.page)entry=this.appendEntry(s,args.page,cue.id,args.fade??0,args.after)});created={cue:cue.id,updated:!!existing,mode,...(entry?{entry}:{})};
     const clearProgrammer=()=>{if(this.blind)this.blindOverrides={};else{for(const id of ids)delete this.overrides[id];this.fx=[];this.release=null}};
-    if(this.playback?.cue.id===cue.id){this.playback.cue=copy(cue);clearProgrammer()}
+    // Every running copy of the recorded cue takes the new version at once, keeping its clock (retake also refreshes the
+    // fixtures it controls: 2026-11-16, Lion recorded over MH7 colour changes kept its old control set, so after the
+    // programmer cleared the MH7s fell back to Hill's green underneath). The programmer is cleared only when that cue is
+    // the newest running, so nothing above it can show through; under a newer cue the changes stay until the next GO or Clear.
+    const runs=this.running().filter(r=>r.cue.id===cue.id);for(const r of runs)this.retake(r,cue);
+    if(runs.length&&this.playback?.cue.id===cue.id)clearProgrammer()
     else if(args.go&&entry){const page=this.show.pages.find(p=>p.id===args.page);this.goEntry(page,page.cues.findIndex(e=>e.id===entry),0);clearProgrammer()}
     break;}
    case 'look.copy':{const c=this.copyLook(args);this.inner=true;try{for(const set of c.sets)await this.command('fixture.set',{...set,...(args.fade===undefined?{}:{fade:args.fade})},{lean:true})}finally{this.inner=false}created={copied:c.copied,skipped:c.skipped};break}

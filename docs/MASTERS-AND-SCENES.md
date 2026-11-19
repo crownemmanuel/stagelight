@@ -119,3 +119,10 @@ On 2026-11-01, *Back Light up* was on master 2 (kick), master 3 (lead, follow) a
 ## Intensity limits — 2026-11-01
 
 `limit.set {group, max}` (`lights_limit_set`, **Limit intensity…** in a group's right-click menu) caps a group's output at `max`. The cap applies after the grand master, park and kills, over every cue, scene, master, the programmer, Highlight and the preview. Blackout and kills still reach zero, and a fixture in several limited groups takes the lowest limit. Leave out `max` to remove it. Limits are saved as `show.limits` and listed in the pre-show check. The face lights (`face-lights`, and `face-unpatched` for 42–44) start at 12%, the operator's rule (docs/PRODUCTION-READINESS.md).
+
+## Hot cues from other apps — 2026-11-18
+A named trigger can press a master: `trigger.save {trigger:{id,name,command:'masters.trigger',args:{slot,down:true}}}`, or **Press a master (hot cue)** in ☰ → Network & triggers. Each `/stagelight/trigger "name"` then presses the slot exactly like its key. A **go** master restarts its cue on every fire. A **flash** gets a hit (up again after the slot's sound `holdMs`, default 150 ms), so a trigger never leaves it held. See [SISTER-APPS.md](SISTER-APPS.md).
+
+## Recording over a running cue — 2026-11-18
+`cue.record` (replace or merge) into a cue that is running hands the new version to every running copy at once (cue list, layer or master), keeping its clock, master and level. When it is the newest running cue, the programmer is then cleared with no visible change. Under a newer cue the changes stay in the programmer, because clearing them would let the newer cue show through. Before this fix the running copy kept the fixtures it controlled from before the record. Fixtures added by the record (Lion recorded over MH7 colour changes) then fell back to the cue underneath (Hill's green) when the programmer cleared.
+

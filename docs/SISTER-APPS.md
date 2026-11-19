@@ -37,7 +37,11 @@ Errors are answered with `/stagelight/error s:address s:message`. Legacy `/light
 
 ## Named triggers (recommended for sister apps)
 
-Send a meaning, not a cue number: `/stagelight/trigger "chorus"`, `"music.start"`, `"lion.leap"`. In StageLight each name maps to one action — GO a page or a specific cue, back, stop, clear, blackout on/off, master level, LED wall media or a library cue — and the operator or an agent can change the mapping without touching the sending app. MCP: `lights_trigger_save {trigger:{id,name,command,args}}`, `lights_trigger_fire`, `lights_trigger_delete`.
+Send a meaning, not a cue number: `/stagelight/trigger "chorus"`, `"music.start"`, `"lion.leap"`. In StageLight each name maps to one action — GO a page or a specific cue, back, stop, clear, blackout on/off, master level, LED wall media, a library cue, a scene, or **pressing a master** — and the operator or an agent can change the mapping without touching the sending app (save the trigger again with the same id).
+
+**Hot cues: a trigger presses a master.** `command:'masters.trigger', args:{slot:'m12', down:true}` presses that slot on every fire, through the same path as its key, the APC40 and `/stagelight/masters/trigger`. A **go** master restarts its cue on every fire, layered over what runs, with its priority kept and the programmer untouched; fires 0.3 s apart restart it cleanly. **toggle** flips it, and **pause/release** do what their key does. A **flash** has no key to let go of, so a fire is a hit: down, then up after the slot's sound `holdMs` (default 150 ms), and a fire during the hold extends it. It can never stay held. `down:false` lets go, like a key up. Prefer this over `cue.play` for hits: cue.play starts a plain cue and clears manual changes. Example: LiveStage markers send `/stagelight/trigger "goliath.step"` at each footstep, mapped to a go master holding an intensity-only part cue.
+
+MCP: `lights_trigger_save {trigger:{id,name,command,args}}`, `lights_trigger_fire`, `lights_trigger_delete`.
 
 ## Catalog: pick from what exists
 
