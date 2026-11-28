@@ -146,6 +146,8 @@ Default map:
 | Bank ◀ ▶ and bank select ◀ ▶ | move the fader bank by 8; the eight masters it controls are outlined on screen |
 | Activator 1–8 | switch the fader bank masters' sound triggers on and off (lit while on) |
 
+**Quick-select a group** (`select.group`, 2026-11-20): any button or pad can be mapped to a group in the APC40 editor (**Quick select a group**, then pick the group), or with `controller.save {id:'apc40mk2', map:{<control>:{do:'select.group', group:'audience'}}}` (MCP `lights_controller_save`). Each press makes that group the desk selection, exactly like clicking it on the desk, so device knobs 1–3 then set its intensity, pan and tilt. The button's LED is lit, or a pad shows the group's colour at full, while that group is the selection. The group is a setting, not hard-coded. `group:'all'` selects every enabled fixture. The default map has no such button: the operator picks one (press it, then read its id from `midi.status` `last`).
+
 Behaviour:
 - **Pad colours.** Each master has its own colour without anyone choosing one: by position, 1 red, 2 orange, 3 yellow, 4 green, 5 sky, 6 blue, 7 violet, 8 magenta, repeating every eight like the track numbers. A **pad colour** chosen in the master's ⚙ or the APC40 editor replaces it. Colours are matched to the nearest of Akai's 128 LED colours. Dim (Akai's own darker shade of that colour, so an idle cyan pad stays cyan rather than grey) means assigned, full means running, pulsing means held, blinking means paused, off means empty.
 - **Only the pads are colour.** The 40 grid pads and 5 scene buttons have RGB LEDs. Clip Stop, Track Select, Activator and the other buttons have one colour: on, off or blinking. A master's colour can therefore only show on a pad.

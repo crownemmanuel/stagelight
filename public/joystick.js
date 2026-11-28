@@ -20,3 +20,10 @@ export function mountJoystick(el,{getTargets,onMove,getSpeed}){
  el.addEventListener('keyup',e=>{if(!e.key.startsWith('Arrow'))return;e.preventDefault();keys.delete(e.key);if(!keys.size)stop();else keyVector()},options);
  return ()=>{stop();controller.abort()};
 }
+// USB joystick axes (read by the engine's joystick module, engine/modules/joystick.mjs) to a pad vector. Its own dead
+// zone (12%) absorbs centre drift; the output is scaled so advancePosition's dead zone starts right where this one ends,
+// with no jump.
+export function stickVector(axes,dead=.12){
+ const x=+axes?.[0]||0,y=+axes?.[1]||0,l=Math.hypot(x,y);if(l<dead)return {x:0,y:0};
+ const out=.08+.92*Math.min(1,(l-dead)/(1-dead));return {x:x/l*out,y:y/l*out};
+}

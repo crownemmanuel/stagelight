@@ -8,10 +8,10 @@ export function validateNetwork(c){for(const key of ['source','target']){if(!net
 // pulled for a moment or a socket error never switches the rig off. Failures are counted and reported, sending carries on,
 // and if they last two seconds (or the socket itself fails) the socket is reopened every second until it works again.
 export class Output{
- constructor(log,{socketFactory=()=>dgram.createSocket('udp4'),retryMs=1000,reopenAfterMs=2000,now=()=>Date.now()}={}){this.log=log;this.socketFactory=socketFactory;this.retryMs=retryMs;this.reopenAfterMs=reopenAfterMs;this.now=now;this.socket=null;this.armed=false;this.recovering=false;this.failingSince=null;this.reopenAt=null;this.lastWarn=-Infinity;this.retry=null;this.sequence=0;this.stats={packets:0,bytes:0,sendErrors:0,lastSent:null,lastError:null,armedAt:null,receiver:'Unconfirmed · ArtDMX has no acknowledgment'};}
+ constructor(log,{socketFactory=()=>dgram.createSocket('udp4'),retryMs=1000,reopenAfterMs=2000,now=()=>Date.now(),listInterfaces=interfaces,onSource=null}={}){this.log=log;this.listInterfaces=listInterfaces;this.onSource=onSource;this.followed=null;this.socketFactory=socketFactory;this.retryMs=retryMs;this.reopenAfterMs=reopenAfterMs;this.now=now;this.socket=null;this.armed=false;this.recovering=false;this.failingSince=null;this.reopenAt=null;this.lastWarn=-Infinity;this.retry=null;this.sequence=0;this.stats={packets:0,bytes:0,sendErrors:0,lastSent:null,lastError:null,armedAt:null,receiver:'Unconfirmed · ArtDMX has no acknowledgment'};}
  open(config){const socket=this.socketFactory();return new Promise((resolve,reject)=>{socket.once('error',reject);socket.bind(6454,config.source,()=>{socket.removeListener('error',reject);socket.on('error',e=>{if(socket===this.socket){this.note(e.message);this.reopen()}});resolve(socket)})}).catch(e=>{try{socket.close()}catch{}throw e})}
- async arm(config){validateNetwork(config);if(!interfaces().some(x=>x.address===config.source))throw Error(`Source ${config.source} is not present on this Mac`);if(this.socket||this.armed)throw Error('Output already active');
-  this.socket=await this.open(config);this.config={...config};this.armed=true;this.recovering=false;this.failingSince=null;this.reopenAt=null;this.stats.lastError=null;this.stats.armedAt=new Date().toISOString();this.log('Physical output armed');
+ async arm(config){validateNetwork(config);if(this.socket||this.armed)throw Error('Output already active');const use=this.follow(config);if(!use)throw Error(`Source ${config.source} is not present on this Mac, and no adapter is on the subnet of ${config.target}`);
+  this.socket=await this.open(use);this.config=use;this.armed=true;this.recovering=false;this.failingSince=null;this.reopenAt=null;this.stats.lastError=null;this.stats.armedAt=new Date().toISOString();this.log('Physical output armed');
  }
  // A failure is logged when it starts and then at most every 10 s, so a dead link cannot flood the audit log.
  note(message){this.stats.lastError=message;this.stats.sendErrors++;const now=this.now();this.failingSince??=now;this.reopenAt??=now+this.reopenAfterMs;if(now-this.lastWarn>=10000){this.lastWarn=now;this.log(`Art-Net send failing: ${message} · output stays armed and keeps trying`)}}
@@ -27,12 +27,17 @@ export class Output{
  reopen(){
   if(this.recovering||!this.armed)return;this.recovering=true;const old=this.socket;this.socket=null;try{old?.close()}catch{}
   const attempt=async()=>{this.retry=null;if(!this.armed)return;
-   try{const socket=await this.open(this.config);if(!this.armed){try{socket.close()}catch{}return}this.socket=socket;this.recovering=false;this.failingSince??=this.now();this.reopenAt=this.now()+this.reopenAfterMs;this.log('Art-Net output socket reopened')}
+   try{this.config=this.follow(this.config)??this.config;const socket=await this.open(this.config);if(!this.armed){try{socket.close()}catch{}return}this.socket=socket;this.recovering=false;this.failingSince??=this.now();this.reopenAt=this.now()+this.reopenAfterMs;this.log('Art-Net output socket reopened')}
    catch(e){this.stats.lastError=e.message;if(this.armed){this.retry=setTimeout(attempt,this.retryMs);this.retry.unref?.()}}};
   attempt();
  }
+ // The Mac's address on the lighting network can change (another adapter, a new IP). If the chosen source is gone,
+ // use the adapter that is on the console's subnet instead, log it once and tell the engine so Settings shows it.
+ follow(config){const list=this.listInterfaces(),pick=pickSource(config,list);if(!pick)return null;
+  if(pick.address!==config.source){this.followed={from:config.source,to:pick.address,adapter:pick.name,at:new Date().toISOString()};this.log(`Art-Net source ${config.source} is gone · now sending from ${pick.address} on ${pick.name} (same subnet as ${config.target})`);try{this.onSource?.(pick.address,pick.name)}catch(e){this.log('Could not save the new source: '+e.message)}}
+  return {...config,source:pick.address}}
  close(){this.armed=false;this.recovering=false;this.failingSince=null;this.reopenAt=null;this.lastWarn=-Infinity;clearTimeout(this.retry);this.retry=null;if(this.socket){try{this.socket.close()}catch{}this.socket=null}}
- status(){return {armed:this.armed,failing:this.armed&&(this.recovering||this.failingSince!==null),recovering:this.recovering,...this.stats,interfaces:interfaces()}}
+ status(){return {sourceAdapter:this.armed?(this.listInterfaces().find(i=>i.address===this.config?.source)?.name??null):null,armed:this.armed,failing:this.armed&&(this.recovering||this.failingSince!==null),recovering:this.recovering,...this.stats,sourceFollowed:this.followed,interfaces:this.listInterfaces()}}
  check(config){return checkConnection(config,{socket:this.armed?this.socket:null})}
 }
 
@@ -47,6 +52,12 @@ export function parsePollReply(b){
  for(let i=0;i<ports;i++)if(b[174+i]&0x80)outputs.push(net<<8|sub<<4|(b[190+i]&0x0f));
  return {ip:[...b.subarray(10,14)].join('.'),shortName:text(b,26,18),longName:text(b,44,64),report:text(b,108,64),firmware:b.readUInt16BE(16),oem:b.readUInt16BE(20),esta:b.readUInt16LE(24),ports,outputUniverses:outputs};
 }
+// Which card sends Art-Net. adapter "auto" (or unset): the card on the target's subnet. A card name (en11): that card,
+// whatever its IP is now. Falls back to the saved source IP if it is still on this Mac. null when nothing fits.
+export function pickSource(config,list=interfaces()){const ok=i=>i&&!i.internal&&i.address!==config.target;
+ const named=config.adapter&&config.adapter!=='auto'?list.find(i=>i.name===config.adapter&&!i.internal):null;if(ok(named))return named;
+ const route=interfaceFor(config.target,list);if(ok(route)&&(!config.adapter||config.adapter==='auto'))return route;
+ const own=list.find(i=>i.address===config.source);if(own)return own;return ok(route)?route:null}
 export function interfaceFor(ip,list=interfaces()){const n=s=>s.split('.').reduce((a,x)=>(a*256)+Number(x),0);return list.find(i=>!i.internal&&(n(i.address)&n(i.netmask))>>>0===(n(ip)&n(i.netmask))>>>0)??null}
 export async function ping(target,timeoutS=3){
  const {execFile}=await import('node:child_process');const mac=process.platform==='darwin';

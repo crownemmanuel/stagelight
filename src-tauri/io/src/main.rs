@@ -151,6 +151,39 @@ fn coremidi_run_loop() {
     let _ = wait.recv();
 }
 
+// USB joysticks and gamepads (gilrs: IOHIDManager on macOS), for the joystick module. The thread starts on the first
+// joystick.open and lives as long as the helper; joystick.close only stops it sending. Axis moves are coalesced to at
+// most one message per axis every 16 ms, and only when the value changed, so a resting stick sends nothing.
+fn joystick_thread(tx: Sender<String>, on: Arc<AtomicBool>) {
+    std::thread::spawn(move || {
+        let mut g = match gilrs::Gilrs::new() { Ok(g) => g, Err(gilrs::Error::NotImplemented(g)) => g, Err(e) => { send(&tx, json!({"ev": "error", "message": format!("Joystick: {e}")})); return } };
+        let info = |g: &gilrs::Gilrs, id: gilrs::GamepadId| { let p = g.gamepad(id); json!({"ev": "joystick", "connected": true, "id": usize::from(id), "name": p.name(), "vendor": p.vendor_id(), "product": p.product_id()}) };
+        let mut was_on = false;
+        let mut sent: HashMap<(usize, u32), f32> = HashMap::new();
+        let mut latest: HashMap<(usize, u32), (String, f32)> = HashMap::new();
+        loop {
+            let now_on = on.load(Ordering::Relaxed);
+            if now_on && !was_on { sent.clear(); for (id, _) in g.gamepads() { send(&tx, info(&g, id)); } }
+            was_on = now_on;
+            while let Some(gilrs::Event { id, event, .. }) = g.next_event() {
+                if !now_on { continue }
+                match event {
+                    gilrs::EventType::Connected => send(&tx, info(&g, id)),
+                    gilrs::EventType::Disconnected => send(&tx, json!({"ev": "joystick", "connected": false, "id": usize::from(id)})),
+                    gilrs::EventType::AxisChanged(axis, value, code) => { latest.insert((usize::from(id), code.into_u32()), (format!("{axis:?}"), value)); }
+                    gilrs::EventType::ButtonPressed(button, code) => send(&tx, json!({"ev": "button", "id": usize::from(id), "button": format!("{button:?}"), "code": code.into_u32(), "pressed": true})),
+                    gilrs::EventType::ButtonReleased(button, code) => send(&tx, json!({"ev": "button", "id": usize::from(id), "button": format!("{button:?}"), "code": code.into_u32(), "pressed": false})),
+                    _ => {}
+                }
+            }
+            for ((id, code), (axis, value)) in latest.drain() {
+                if sent.get(&(id, code)).map_or(true, |v| (v - value).abs() > 0.002) { sent.insert((id, code), value); send(&tx, json!({"ev": "axis", "id": id, "axis": axis, "code": code, "value": value})); }
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    });
+}
+
 fn main() {
     #[cfg(target_os = "macos")]
     coremidi_run_loop();
@@ -163,6 +196,8 @@ fn main() {
     let mut virtual_out: Option<MidiOutputConnection> = None;
     let mut inputs: HashMap<String, MidiInputConnection<()>> = HashMap::new();
     let mut outputs: HashMap<String, MidiOutputConnection> = HashMap::new();
+    let joystick_on = Arc::new(AtomicBool::new(false));
+    let mut joystick_started = false;
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
@@ -234,6 +269,8 @@ fn main() {
                 let conn = if port == "virtual" { virtual_out.as_mut() } else { outputs.get_mut(port) };
                 if let Some(c) = conn { let _ = c.send(&bytes); }
             }
+            "joystick.open" => { joystick_on.store(true, Ordering::Relaxed); if !joystick_started { joystick_started = true; joystick_thread(tx.clone(), joystick_on.clone()); } }
+            "joystick.close" => joystick_on.store(false, Ordering::Relaxed),
             "quit" => break,
             _ => {}
         }

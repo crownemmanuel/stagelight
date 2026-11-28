@@ -198,6 +198,7 @@ body[data-mode=show] .row-actions{top:50%;transform:translateY(-50%)}
 .entry-editor{padding:4px 14px 14px;border-top:1px solid var(--line);display:grid;gap:4px}
 .field-label{font-size:11px;font-weight:600;letter-spacing:.8px;text-transform:uppercase;color:var(--muted);margin-top:10px}
 .seg-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0}
+.usb-stick{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);padding:3px 8px;border:1px solid var(--line2);border-radius:999px}.usb-stick svg{width:14px;height:14px}
 .segmented{display:inline-flex;background:#0b121b;border:1px solid var(--line);border-radius:var(--pill);padding:3px;gap:2px}
 .segmented button{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:var(--pill);font-weight:600;font-size:13px;color:var(--muted)}
 .segmented button.active{background:var(--raise);color:var(--text)}
@@ -731,6 +732,7 @@ body.dragging-cue .master-slot{border-style:solid}
 /* runtime.health: what is wrong right now (Art-Net not getting out, engine errors, the sound input lost or silent). */
 .health-bar{position:fixed;bottom:104px;right:16px;z-index:44;display:flex;flex-direction:column;gap:6px;max-width:min(520px,calc(100vw - 32px))}
 .health-bar p{display:flex;gap:8px;align-items:flex-start;margin:0;padding:9px 12px;border-radius:var(--r-lg);font-size:12px;box-shadow:0 10px 30px #0008;background:#3a2e17;border:1px solid var(--warm)}
+.health-bar p>span{flex:1}.health-close{flex-shrink:0;display:grid;place-items:center;width:22px;height:22px;margin:-3px -6px -3px 0;padding:0;border:0;border-radius:50%;background:transparent;color:inherit;opacity:.7;cursor:pointer}.health-close:hover{opacity:1;background:#fff2}.health-close .i{width:13px;height:13px;margin:0}
 .health-bar p.error{background:#3a1f1f;border-color:var(--live)}.health-bar .i{width:15px;height:15px;flex-shrink:0;margin-top:1px}.lock-banner .i{width:15px;height:15px}
 body.locked .build-only,body.locked [data-lib-delete],body.locked #sheetDelete,body.locked #addMaster{opacity:.35;pointer-events:none}
 .resume-bar{position:fixed;top:76px;left:50%;transform:translateX(-50%);z-index:45;display:flex;align-items:center;gap:12px;max-width:min(760px,calc(100vw - 32px));padding:12px 12px 12px 16px;border-radius:var(--r-lg);background:#3a1f1f;border:1px solid var(--live);box-shadow:0 14px 40px #000a}

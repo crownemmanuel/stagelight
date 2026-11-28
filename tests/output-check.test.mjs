@@ -38,3 +38,16 @@ test('MCP exposes the output status and check tools as read-only',async()=>{
  for(const n of ['lights_output_status','lights_output_check']){assert.ok(by(n),n);assert.equal(by(n).annotations.readOnlyHint,true)}
  assert.ok(by('lights_output_check').inputSchema.properties.target);
 });
+test('network card choice: automatic picks the card on the console subnet; a named card is used whatever its IP',async()=>{
+ const {pickSource}=await import('../engine/output.mjs');
+ const cards=[{name:'en0',address:'172.16.20.232',netmask:'255.255.255.0',internal:false},{name:'en11',address:'10.0.0.50',netmask:'255.0.0.0',internal:false},{name:'lo0',address:'127.0.0.1',netmask:'255.0.0.0',internal:true}];
+ assert.equal(pickSource({source:'10.0.0.40',target:'10.0.0.1'},cards).name,'en11','unset = automatic, even when the saved IP is stale');
+ assert.equal(pickSource({source:'172.16.20.232',target:'10.0.0.1',adapter:'auto'},cards).name,'en11','automatic prefers the console subnet over the saved IP');
+ assert.equal(pickSource({source:'10.0.0.50',target:'10.0.0.1',adapter:'en0'},cards).address,'172.16.20.232','a named card wins');
+ assert.equal(pickSource({source:'10.0.0.50',target:'10.0.0.1',adapter:'en9'},cards).name,'en11','a missing named card falls back to the saved IP');
+ assert.equal(pickSource({source:'10.9.9.9',target:'192.168.1.10',adapter:'auto'},cards),null,'nothing fits');
+ const output={armed:false,send(){},status(){return {armed:false,packets:0,interfaces:cards}},check:c=>checkConnection(c,{list:cards,pinger:pingOK,poller:pollWith()}),async arm(){},close(){}};
+ const e=new Engine({output});await e.command('output.configure',{source:'10.0.0.50',target:'10.0.0.1',adapter:'en11',mappings:e.show.settings.mappings});
+ const s=await e.command('output.status');assert.equal(s.adapter,'en11');assert.deepEqual(s.resolved,{name:'en11',address:'10.0.0.50'});
+ const c=await e.command('output.check',{adapter:'auto'});assert.equal(c.source,'10.0.0.50');
+});

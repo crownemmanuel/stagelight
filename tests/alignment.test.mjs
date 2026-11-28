@@ -26,3 +26,14 @@ test('Floor MH7 preview is upright without changing DMX and explicit alignment t
  const floorDir=aimDirection(...aimAngles(f,.6,.7));const hanging=structuredClone(f);hanging.position[1]=6.3;const hangingDir=aimDirection(...aimAngles(hanging,.6,.7));assert.ok(Math.abs(floorDir[0]+hangingDir[0])<1e-9);assert.ok(Math.abs(floorDir[1]+hangingDir[1])<1e-9);assert.ok(Math.abs(floorDir[2]-hangingDir[2])<1e-9);
  f.calibration.alignment={actual:[.5,.5],virtual:[25,70],panSign:1,tiltSign:1,name:'Matched',savedAt:'2026-10-25'};assert.deepEqual(aimAngles(f,.5,.5),[25,70]);assert.deepEqual(encode(e.show,e.frames),bytes);
 });
+test('calibration.home saves current pan/tilt as home while armed, keeps ranges and alignment, skips non-movers',async()=>{
+ const e=new Engine({output:out()});e.output.armed=true;
+ const head=e.show.fixtures.find(f=>f.calibration&&['rogue','mh7'].includes(f.profile)),wash=e.show.fixtures.find(f=>!['rogue','mh7','beam200','beam7r'].includes(f.profile));
+ const before=JSON.parse(JSON.stringify(head.calibration));
+ await e.command('fixture.set',{ids:[head.id],values:{pan:.3,tilt:.7}});e.tick();
+ const r=await e.command('calibration.home',{ids:[head.id,wash.id]});
+ const c=e.show.fixtures.find(f=>f.id===head.id).calibration;assert.ok(Math.abs(c.home[0]-.3)<1e-3&&Math.abs(c.home[1]-.7)<1e-3);
+ assert.deepEqual(r.created.homes.map(h=>h.id),[head.id]);assert.deepEqual(c.panRange,before.panRange);assert.deepEqual(c.alignment,before.alignment);
+ await assert.rejects(e.command('calibration.home',{ids:[wash.id]}),/No moving heads/);
+ await e.command('performance.lock',{locked:true}).catch(()=>{});if(e.locked)await assert.rejects(e.command('calibration.home',{ids:[head.id]}),/lock/);
+});

@@ -10,5 +10,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
   // While metering, every channel too, as the real helper does: 1–16 carry the drums, 20–27 the band, the rest are silent.
   if(process.env.FAKE_IO_DEMO&&!demo){let n=0;demo=setInterval(()=>{n++;const kick=n%8===0,db=kick?-8:-30+10*Math.sin(n/3);out({ev:'meter',input:db,levels:Object.fromEntries(m.triggers.map(t=>[t.id,db])),...(metering?{channels:Array.from({length:64},(_,i)=>i<16||(i>=19&&i<27)?Math.round(db-i%5*3):-90)}:{})});if(kick)for(const t of m.triggers)if(t.mode!=='follow')out({ev:'hit',id:t.id,level:db})},66)}}
  else if(m.op==='audio.meter')metering=!!m.on;
+ // An Extreme 3D Pro on the joystick module; tests inject axis moves themselves.
+ else if(m.op==='joystick.open')out({ev:'joystick',connected:true,id:0,name:'Extreme 3D pro',vendor:1133,product:49685});
  else if(m.op==='quit')process.exit(0);
 });

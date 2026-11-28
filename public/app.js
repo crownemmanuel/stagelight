@@ -598,11 +598,13 @@ function secLamp({lampFixtures}){
  if(!lampFixtures.length)return '';const armed=runtime.output.armed;
  return section('Lamp','flame',`<div class="lamp-buttons"><button class="lamp strike" data-lamp="strike" ${armed?'':'disabled'}>${icon('flame')}<span>Strike</span></button><button class="lamp douse" data-lamp="douse" ${armed?'':'disabled'}>${icon('flameOff')}<span>Douse</span></button></div><p id="lampStatus" class="hint">${armed?'Applies to selected lamp heads':'Arm output to control lamps'}</p><details class="more"><summary>${icon('info')}Lamp safety</summary><p>Lamp state is never confirmed — check the fixtures. MH7: allow 5 minutes after striking before dousing, and douse needs “Off via DMX” enabled. Follow each fixture's cooling time before restriking. Lamp commands are never saved in cues.</p></details>`);
 }
+// Selected moving heads with where they point now: what the on-screen pad and a USB joystick steer.
+function moverTargets(){return selected.map(id=>{const f=fixture(id),p=runtime.frames.find(f=>f.id===id);return MOVERS.includes(f?.profile)&&p?{id,position:{pan:p.pan,tilt:p.tilt},calibration:f.calibration}:null}).filter(Boolean)}
 function secPosition(info,full){
  const {st,one}=info,c=one?.calibration;
  const pool=show.points.map(p=>{const has=selected.some(id=>p.positions[id]);return `<span class="palette-chip"><button class="pool-button ${has?'':'dim'}" data-point="${esc(p.id)}" ${has?'':'disabled'} title="${Object.keys(p.positions).length} fixtures">${icon('target')}<span>${esc(p.name)}</span></button>${mode==='build'?`<button class="x" data-delete-point="${esc(p.id)}" aria-label="Delete ${esc(p.name)}">×</button>`:''}</span>`}).join('');
- let html=`<div class="pool">${pool||'<p class="hint">No saved positions yet.</p>'}</div><div class="inline-form"><input id="pointName" type="text" placeholder="Position name" aria-label="Position name"><button id="capturePoint" class="chip-button"><span data-icon="save"></span>Save for ${info.movers.length}</button></div>`;
- html+=`<div class="seg-row"><div class="segmented"><button data-position-mode="joystick" class="${positionMode==='joystick'?'active':''}"><span data-icon="joystick"></span>Joystick</button><button data-position-mode="sliders" class="${positionMode==='sliders'?'active':''}"><span data-icon="sliders"></span>Fine</button></div>${positionMode==='joystick'?`<div class="segmented small">${[['.025','Fine'],['.1','Normal'],['.25','Fast']].map(([v,l])=>`<button data-joy-speed="${v}" class="${String(joystickSpeed)===v.replace(/^\./,'0.')||joystickSpeed===+v?'active':''}">${l}</button>`).join('')}</div>`:''}</div>`;
+ let html=`<div class="pool">${pool||'<p class="hint">No saved positions yet.</p>'}</div><div class="inline-form"><input id="pointName" type="text" placeholder="Position name" aria-label="Position name"><button id="capturePoint" class="chip-button"><span data-icon="save"></span>Save for ${info.movers.length}</button></div><button id="setHome" class="chip-button wide" title="Make where these heads point now their home position, replacing the old home"><span data-icon="target"></span>Set current position as home (${info.movers.length})</button>`;
+ html+=`<div class="seg-row"><div class="segmented"><button data-position-mode="joystick" class="${positionMode==='joystick'?'active':''}"><span data-icon="joystick"></span>Joystick</button><button data-position-mode="sliders" class="${positionMode==='sliders'?'active':''}"><span data-icon="sliders"></span>Fine</button></div>${positionMode==='joystick'?`${runtime.joystick?`<span class="usb-stick" title="USB joystick: the stick steers the selected moving heads. Buttons 3/4 select the next/previous head, 6/1/5 set Fine/Normal/Fast.">${icon('joystick')}${esc(runtime.joystick.name)} · ${esc({fine:'Fine',normal:'Normal',fast:'Fast'}[runtime.joystick.speed]??'Normal')}</span>`:''}<div class="segmented small">${[['.025','Fine'],['.1','Normal'],['.25','Fast']].map(([v,l])=>`<button data-joy-speed="${v}" class="${String(joystickSpeed)===v.replace(/^\./,'0.')||joystickSpeed===+v?'active':''}">${l}</button>`).join('')}</div>`:''}</div>`;
  html+=positionMode==='joystick'?`<div id="joystick" class="joystick" tabindex="0" role="group" aria-label="Pan and tilt joystick. Hold and drag, or hold arrow keys."><span class="joy-up">${icon('up')}</span><span class="joy-down">${icon('down')}</span><span class="joy-left">${icon('left')}</span><span class="joy-right">${icon('right')}</span><span class="joystick-knob"></span></div>`
   :slider('pan','Pan','orbit',st.pan,{min:c?.panRange[0]??0,max:c?.panRange[1]??1,step:.0001})+slider('tilt','Tilt','up',st.tilt,{min:c?.tiltRange[0]??0,max:c?.tiltRange[1]??1,step:.0001});
  if(full&&info.movers.some(f=>['rogue','beam200'].includes(f.profile)))html+=slider('movementSpeed','Motor speed','speed',st.movementSpeed??1);
@@ -661,6 +663,7 @@ function bindProgrammer(){
  $$('[data-optical]').forEach(b=>b.onclick=()=>quiet(command('fixture.set',{ids:info.fixtures.filter(f=>f.profile==='mh7').map(f=>f.id),values:{opticalMode:b.dataset.optical}}).then(drawSide)));
  $$('[data-gobo]').forEach(b=>b.onclick=()=>quiet(command('fixture.set',{ids:moverIds,values:{gobo:+b.dataset.gobo}}).then(drawSide)));
  $$('[data-prism]').forEach(b=>b.onclick=()=>quiet(command('fixture.set',{ids:moverIds,values:{prism:+b.dataset.prism}}).then(drawSide)));
+ if($('#setHome'))$('#setHome').onclick=()=>{const ids=info.movers.map(f=>f.id);if(!ids.length)return;confirmDialog('Set home',`Make where ${ids.length} head${ids.length===1?'':'s'} point now their home position? This replaces the old home.`,'Set home',()=>command('calibration.home',{ids}).then(r=>toast(`Home set for ${r.created?.homes?.length??ids.length} head${ids.length===1?'':'s'}`)))};
  $$('[data-lamp]').forEach(b=>b.onclick=()=>quiet(command('fixture.lamp',{ids:info.lampFixtures.map(f=>f.id),action:b.dataset.lamp}).then(()=>toast('Lamp command sent for 5 seconds — check the actual lamps.'))));
  $$('[data-point]').forEach(b=>b.onclick=()=>quiet(command('point.recall',{id:b.dataset.point,ids:selected})));
  $$('[data-beam-preset]').forEach(b=>b.onclick=()=>quiet(command('beam.apply',{id:b.dataset.beamPreset,ids:moverIds}).then(drawSide)));
@@ -670,7 +673,7 @@ function bindProgrammer(){
  if($('#capturePoint'))$('#capturePoint').onclick=async()=>{const name=$('#pointName').value.trim();if(!name)return toast('Name this position first.');if(!moverIds.length)return toast('Select moving heads first.');await command('point.save',{id:uid('point'),name,fixtures:moverIds});toast(`“${name}” saved for ${moverIds.length} heads.`)};
  $$('[data-position-mode]').forEach(b=>b.onclick=()=>{positionMode=b.dataset.positionMode;drawSide()});
  $$('[data-joy-speed]').forEach(b=>b.onclick=()=>{joystickSpeed=+b.dataset.joySpeed;drawSide()});
- if($('#joystick'))destroyJoystick=mountJoystick($('#joystick'),{getSpeed:()=>joystickSpeed,getTargets:()=>selected.map(id=>{const f=fixture(id),p=runtime.frames.find(f=>f.id===id);return MOVERS.includes(f?.profile)&&p?{id,position:{pan:p.pan,tilt:p.tilt},calibration:f.calibration}:null}).filter(Boolean),onMove:(id,position)=>liveFixture([id],position)});
+ if($('#joystick'))destroyJoystick=mountJoystick($('#joystick'),{getSpeed:()=>joystickSpeed,getTargets:moverTargets,onMove:(id,position)=>liveFixture([id],position)});
  const one=info.one;
  $$('[data-step]').forEach(b=>b.onclick=()=>{nudgeStep=+b.dataset.step;drawSide()});
  $$('[data-nudge]').forEach(b=>b.onclick=()=>{const i='xyz'.indexOf(b.dataset.nudge),position=[...one.position];position[i]=Math.round((position[i]+nudgeStep*+b.dataset.dir)*100)/100;quiet(command('fixture.place',{id:one.id,position}))});
@@ -1099,29 +1102,34 @@ function helpDialog(){dialog('Guides',`<div class="pool-list"><a class="pool-row
 // the same commands agents use as lights_output_*). The check sends no DMX.
 let lastCheck=null;
 function outputSection(){
- const o=runtime.output,ips=[...new Set([show.settings.source,...o.interfaces.filter(i=>!i.internal).map(i=>i.address)])];
- const adapter=ip=>o.interfaces.find(i=>i.address===ip)?.name;
  return `<section class="prop net-settings"><h3><span data-icon="plug"></span>Art-Net output</h3>
  <div id="outState" class="out-state"></div>
- <div class="form-grid"><label class="mini"><span>This Mac's lighting network address</span><select id="outSource">${ips.map(ip=>`<option value="${esc(ip)}">${esc(ip)}${adapter(ip)?' · '+esc(adapter(ip)):' · not connected'}</option>`).join('')}</select></label>
+ <div class="form-grid"><label class="mini"><span>Network card</span><select id="outSource"></select></label>
  <label class="mini"><span>Console or Art-Net node IP</span><input id="outTarget" type="text" inputmode="decimal" spellcheck="false" value="${esc(show.settings.target)}" placeholder="10.0.0.1"></label></div>
  <div class="dialog-actions left"><button id="outCheck" class="ghost-button"><span data-icon="network"></span>Check connection</button><button id="outSave" class="ghost-button"><span data-icon="save"></span>Save addresses</button><button id="outMore" class="link-button">Universe mapping…</button></div>
  <ul id="outSteps" class="check-steps"></ul>
  <p class="hint">The check pings the address and asks it to identify itself over Art-Net. It sends no DMX. Agents: lights_output_status, lights_output_check.</p></section>`;
 }
 function paintOutputState(){
- const el=$('#outState');if(!el)return;const o=runtime.output,key=[o.armed,o.packets,o.lastError,o.failing].join('|');if(el.dataset.key===key)return;el.dataset.key=key;
+ const el=$('#outState');if(!el)return;const o=runtime.output,key=[o.armed,o.packets,o.lastError,o.failing,o.sourceAdapter,show.settings.source].join('|');if(el.dataset.key===key)return;el.dataset.key=key;
  el.className='out-state '+(o.armed?'live':'off');
- el.innerHTML=o.armed&&o.failing?`<i></i><div><strong>Output armed · packets are not getting out</strong><small>${esc(o.lastError??'Art-Net send failed')} · ${o.recovering?'reopening the socket':'still trying'} · ${o.packets.toLocaleString()} packets sent so far</small></div>`:o.armed?`<i></i><div><strong>Output on</strong><small>Sending to ${esc(show.settings.target)} · ${o.packets.toLocaleString()} packets${o.lastError?' · '+esc(o.lastError):''}</small></div>`:`<i></i><div><strong>Output off</strong><small>Nothing is sent to the rig. The visualizer is preview only until you arm output.</small></div><button class="primary danger small" id="outArm">Arm output…</button>`;
+ el.innerHTML=o.armed&&o.failing?`<i></i><div><strong>Output armed · packets are not getting out</strong><small>${esc(o.lastError??'Art-Net send failed')} · ${o.recovering?'reopening the socket':'still trying'} · ${o.packets.toLocaleString()} packets sent so far</small></div>`:o.armed?`<i></i><div><strong>Output on</strong><small>Sending to ${esc(show.settings.target)}${o.sourceAdapter?' from '+esc(o.sourceAdapter):''} · ${esc(show.settings.source)}${o.sourceFollowed?' (card IP changed from '+esc(o.sourceFollowed.from)+')':''} · ${o.packets.toLocaleString()} packets${o.lastError?' · '+esc(o.lastError):''}</small></div>`:`<i></i><div><strong>Output off</strong><small>Nothing is sent to the rig. The visualizer is preview only until you arm output.</small></div><button class="primary danger small" id="outArm">Arm output…</button>`;
  if($('#outArm'))$('#outArm').onclick=armDialog;
 }
 function paintChecks(c){
  const el=$('#outSteps');if(!el)return;if(!c){el.innerHTML='';return}
  el.innerHTML=c.steps.map(x=>`<li class="${x.ok?'ok':'bad'}">${icon(x.ok?'check':'warning')}<span>${esc(x.label)}</span></li>`).join('')+`<li class="muted"><span>Checked ${esc(new Date(c.at).toLocaleTimeString())} · ${esc(c.target)}</span></li>`;
 }
+// Network card picker: Automatic (the card on the console's subnet) or a named card, whatever IP it has now.
+const subnetOf=(ip,mask)=>{const n=x=>x.split('.').reduce((a,v)=>a*256+Number(v),0);return (n(ip)&n(mask))>>>0};
+function cardFor(target){return runtime.output.interfaces.find(i=>!i.internal&&/^\d+\.\d+\.\d+\.\d+$/.test(target)&&subnetOf(i.address,i.netmask)===subnetOf(target,i.netmask))??null}
+function paintCards(){const sel=$('#outSource');if(!sel)return;const target=$('#outTarget')?.value.trim()||show.settings.target,cards=runtime.output.interfaces.filter(i=>!i.internal),auto=cardFor(target),chosen=sel.dataset.chosen??show.settings.adapter??'auto';
+ const opts=[`<option value="auto">Automatic · ${auto?esc(auto.name+' · '+auto.address):'no card on '+esc(target)+"'s subnet"}</option>`,...cards.map(i=>`<option value="${esc(i.name)}">${esc(i.name)} · ${esc(i.address)}${auto?.name===i.name?' · same subnet as console':''}</option>`)];
+ if(chosen!=='auto'&&!cards.some(i=>i.name===chosen))opts.push(`<option value="${esc(chosen)}">${esc(chosen)} · not connected</option>`);
+ sel.innerHTML=opts.join('');sel.value=chosen}
 function wireOutputSection(){
- $('#outSource').value=show.settings.source;paintOutputState();paintChecks(lastCheck&&lastCheck.target===show.settings.target?lastCheck:null);
- const addr=()=>({source:$('#outSource').value,target:$('#outTarget').value.trim()});
+ paintCards();$('#outSource').onchange=e=>{e.target.dataset.chosen=e.target.value};$('#outTarget').oninput=paintCards;paintOutputState();paintChecks(lastCheck&&lastCheck.target===show.settings.target?lastCheck:null);
+ const addr=()=>{const target=$('#outTarget').value.trim(),adapter=$('#outSource').value,card=adapter==='auto'?cardFor(target):runtime.output.interfaces.find(i=>i.name===adapter);return {adapter,target,source:card?.address??show.settings.source}};
  $('#outCheck').onclick=async e=>{const b=e.currentTarget;b.disabled=true;$('#outSteps').innerHTML=`<li class="muted"><span>Checking ${esc(addr().target)}…</span></li>`;try{lastCheck=await command('output.check',addr());paintChecks(lastCheck)}catch{$('#outSteps').innerHTML=''}finally{if(b.isConnected)b.disabled=false}};
  $('#outSave').onclick=async()=>{if(runtime.output.armed)return toast('Disarm output before changing addresses.');try{await command('output.configure',{...addr(),mappings:show.settings.mappings});toast('Addresses saved.')}catch{}};
  $('#outMore').onclick=connection;
@@ -1178,9 +1186,13 @@ function paintLock(r){
 // force one, since a reload mid-show lets go of held keys. Shown with the health banner.
 const deskUpdate=r=>r.desk?.build&&deskBuild&&r.desk.build!==deskBuild?[{id:'desk',level:'warn',message:'The desk was updated on this Mac. Reload when you have a moment (held keys are let go).',reload:true}]:[];
 // runtime.health: problems the operator must see during a show, worst first. Redrawn only when the list changes.
-let healthKey='';
-function paintHealth(r){const list=[...(r.health??[]),...deskUpdate(r)],key=JSON.stringify(list);if(key===healthKey)return;healthKey=key;const el=$('#healthBar');if(!el)return;el.hidden=!list.length;
- el.innerHTML=list.map(h=>`<p class="${h.level==='error'?'error':''}">${icon('warning')}<span>${esc(h.message)}${h.reload?' <button class="chip-button small" id="deskReload">Reload the desk</button>':''}</span></p>`).join('');if($('#deskReload'))$('#deskReload').onclick=()=>location.reload()}
+// × hides one warning for this viewer until its message changes or the problem clears and comes back (the engine still
+// reports it in status / lights_status). Not saved anywhere: a reload shows it again.
+let healthKey='';const healthHidden=new Map();
+function paintHealth(r){const all=[...(r.health??[]),...deskUpdate(r)];for(const [id] of healthHidden)if(!all.some(h=>h.id===id))healthHidden.delete(id);
+ const list=all.filter(h=>healthHidden.get(h.id)!==h.message),key=JSON.stringify(list);if(key===healthKey)return;healthKey=key;const el=$('#healthBar');if(!el)return;el.hidden=!list.length;
+ el.innerHTML=list.map((h,i)=>`<p class="${h.level==='error'?'error':''}">${icon('warning')}<span>${esc(h.message)}${h.reload?' <button class="chip-button small" id="deskReload">Reload the desk</button>':''}</span><button class="health-close" data-health="${i}" aria-label="Hide this message">${icon('close')}</button></p>`).join('');if($('#deskReload'))$('#deskReload').onclick=()=>location.reload();
+ el.querySelectorAll('[data-health]').forEach(b=>b.onclick=()=>{const h=list[+b.dataset.health];healthHidden.set(h.id,h.message);healthKey='';paintHealth(runtime)})}
 // After an unexpected engine restart during a show (runtime.resume): one press puts it back; nothing happens on its own.
 let resumeKey='';
 function paintResume(r){
@@ -1211,6 +1223,14 @@ function inputNames(list,sound){
  const names=new Map(list.map(a=>[a.channel,a.name])),dev=sound?.devices?.find(d=>d.name===sound.device),n=Math.max(inputRows,Math.min(dev?.inputs??0,64),...names.keys(),8);inputRows=n;
  return `<details class="input-names" ${list.length?'':'open'}><summary>${icon('wave')}Input names · ${list.length} named</summary><small>Name each sound card channel after what the mixer sends on it (e.g. Dante 3 = KIK IN). Saved in the show.</small><div class="input-grid">${Array.from({length:n},(_,i)=>`<label class="mini"><span>${i+1}</span><input data-input="${i+1}" maxlength="40" value="${esc(names.get(i+1)??'')}" placeholder="Input ${i+1}"></label>`).join('')}</div><button class="chip-button" id="moreInputs">Add 8 channels</button></details>`;
 }
+// Base buttons 7–12 of the joystick (top row 8/10/12 for positions, bottom row 7/9/11 for beam looks): each can send the
+// selected heads home, recall a saved position or apply a saved beam look (modules.set joystick.buttons).
+function joyButtonRows(buttons){
+ const opt=(v,l,cur)=>`<option value="${esc(v)}" ${v===cur?'selected':''}>${esc(l)}</option>`;
+ const row=n=>{const cur=buttons[n]??'none',known=cur==='none'||cur==='home'||show.points.some(p=>'position:'+p.id===cur)||(show.beamPresets??[]).some(b=>'beam:'+b.id===cur);
+  return `<label class="mini"><span>Button ${n}</span><select data-joy-button="${n}">${opt('none','Nothing',cur)}${opt('home','Home (each head’s saved home)',cur)}${known?'':opt(cur,cur+' · not in this show',cur)}<optgroup label="Positions">${show.points.map(p=>opt('position:'+p.id,p.name,cur)).join('')}</optgroup><optgroup label="Beam looks">${(show.beamPresets??[]).map(b=>opt('beam:'+b.id,b.name,cur)).join('')}</optgroup></select></label>`};
+ return `<div class="joy-buttons"><small>Base buttons · top row (positions)</small>${[8,10,12].map(row).join('')}<small>Base buttons · bottom row (beam looks)</small>${[7,9,11].map(row).join('')}</div>`;
+}
 async function drawModules(){
  const el=$('#modulesBody');if(!el)return;let m;try{m=await command('modules.status')}catch{return}
  const sound=m.sound.enabled?await command('sound.status').catch(()=>null):null,midi=m.midi.enabled?await command('midi.status').catch(()=>null):null,helper=m.helper.error?`<p class="warning">${icon('warning')}${esc(m.helper.error)}</p>`:'';
@@ -1218,13 +1238,19 @@ async function drawModules(){
    ${sound?`<div class="device-row"><label class="mini"><span>Input device</span><select id="soundDevice"><option value="">Choose…</option>${sound.devices.map(d=>`<option value="${esc(d.name)}" ${d.name===sound.device?'selected':''}>${esc(d.name)}${d.device?` (now ${esc(d.device)})`:''} · ${d.inputs} in</option>`).join('')}${sound.device&&!sound.devices.some(d=>d.name===sound.device)?`<option selected value="${esc(sound.device)}">${esc(sound.device)} · not connected</option>`:''}</select></label><button class="round-button small" id="soundRefresh" title="Look for audio devices again" aria-label="Refresh devices" data-icon="restore"></button></div><small>Any input works: Dante, an interface, a virtual device (BlackHole, Loopback) or the laptop mic. For the whole band, use the mixer's main mix with the Full band.</small><small>${sound.open?.ok?`Listening on ${esc(sound.open.device)} · ${sound.triggers.length} trigger${sound.triggers.length===1?'':'s'}`:sound.device?'Not listening yet':''}</small>`:''}</div></div>
   ${inputNames(m.sound.inputs,sound)}
   <div class="module-row"><label class="switch"><input type="checkbox" data-module="midi" ${m.midi.enabled?'checked':''}><span></span></label><div><strong>${icon('midi')}MIDI</strong><small>A virtual “StageLight” MIDI port for ProPresenter, and the APC40 mkII.</small>
-   ${midi?`<label class="check-row"><input type="checkbox" id="midiVirtual" ${midi.virtualPort?'checked':''}> Virtual port “StageLight”</label><small>APC40 mkII: ${midi.controller?'connected':'not connected'}</small>${['deskNumbers','deskColors'].map(k=>`<label class="mini"><span>${k==='deskNumbers'?'Masters show track numbers 1–8 instead of keys':'Masters show their pad colours'}</span><select data-desk-set="${k}">${[['auto','Auto: while the APC40 is connected'],['on','On'],['off','Off']].map(([v,l])=>`<option value="${v}" ${midi.profile[k]===v?'selected':''}>${l}</option>`).join('')}</select></label>`).join('')}<button class="chip-button" id="editApc"><span data-icon="sliders"></span>Edit APC40 profile…</button>`:''}</div></div>${helper}`;
+   ${midi?`<label class="check-row"><input type="checkbox" id="midiVirtual" ${midi.virtualPort?'checked':''}> Virtual port “StageLight”</label><small>APC40 mkII: ${midi.controller?'connected':'not connected'}</small>${['deskNumbers','deskColors'].map(k=>`<label class="mini"><span>${k==='deskNumbers'?'Masters show track numbers 1–8 instead of keys':'Masters show their pad colours'}</span><select data-desk-set="${k}">${[['auto','Auto: while the APC40 is connected'],['on','On'],['off','Off']].map(([v,l])=>`<option value="${v}" ${midi.profile[k]===v?'selected':''}>${l}</option>`).join('')}</select></label>`).join('')}<button class="chip-button" id="editApc"><span data-icon="sliders"></span>Edit APC40 profile…</button>`:''}</div></div>
+  <div class="module-row"><label class="switch"><input type="checkbox" data-module="joystick" ${m.joystick.enabled?'checked':''}><span></span></label><div><strong>${icon('joystick')}USB joystick</strong><small>A USB joystick or gamepad steers pan and tilt of the selected moving heads, whichever window is in front. Push forward to tilt up.</small>
+   ${m.joystick.enabled?`<small>${m.joystick.connected?.length?`Connected: ${m.joystick.connected.map(d=>esc(d.name)).join(', ')}`:'No joystick found: plug one in.'}</small><label class="mini"><span>Speed</span><select id="joySpeed">${[['fine','Fine'],['normal','Normal'],['fast','Fast']].map(([v,l])=>`<option value="${v}" ${m.joystick.speed===v?'selected':''}>${l}</option>`).join('')}</select></label><label class="check-row"><input type="checkbox" id="joyInvert" ${m.joystick.invertY?'checked':''}> Invert tilt (pull back to tilt up)</label><label class="mini"><span>Quick-select group (thumb button 2)</span><select id="joyGroup">${(()=>{const cur=m.joystick.quickGroup??'audience',known=cur==='all'||show.groups.some(g=>g.id===cur);return `${known?'':`<option value="${esc(cur)}" selected>${esc(cur)} · not in this show</option>`}<option value="all" ${cur==='all'?'selected':''}>Whole rig</option>${show.groups.map(g=>`<option value="${esc(g.id)}" ${g.id===cur?'selected':''}>${esc(g.name??g.id)}</option>`).join('')}`})()}</select></label><small>Stick: pan/tilt · Hat: zoom (up/down), focus (left/right) · Dial: intensity · 3/4: next/previous head · 6/1/5: Fine/Normal/Fast · 2: quick-select group</small>${joyButtonRows(m.joystick.buttons??{})}`:''}</div></div>${helper}`;
  fillIcons(el);
  $$('[data-module]').forEach(c=>c.onchange=async()=>{await quiet(command('modules.set',{[c.dataset.module]:{enabled:c.checked}}));setTimeout(drawModules,400)});
  if($('#soundRefresh'))$('#soundRefresh').onclick=()=>drawModules();
  $$('[data-input]').forEach(x=>x.onchange=()=>quiet(command('sound.inputs.set',{inputs:[{channel:+x.dataset.input,name:x.value}]})));
  if($('#moreInputs'))$('#moreInputs').onclick=()=>{inputRows=Math.min(128,inputRows+8);drawModules().then(()=>{const d=$('.input-names');if(d)d.open=true})};
  if($('#soundDevice'))$('#soundDevice').onchange=async e=>{await quiet(command('modules.set',{sound:{enabled:true,device:e.target.value}}));setTimeout(drawModules,400)};
+ if($('#joySpeed'))$('#joySpeed').onchange=e=>quiet(command('modules.set',{joystick:{enabled:true,speed:e.target.value}}));
+ $$('[data-joy-button]').forEach(x=>x.onchange=async()=>{const st=await command('modules.status');await quiet(command('modules.set',{joystick:{enabled:true,buttons:{...(st.joystick.buttons??{}),[x.dataset.joyButton]:x.value}}}))});
+ if($('#joyGroup'))$('#joyGroup').onchange=e=>quiet(command('modules.set',{joystick:{enabled:true,quickGroup:e.target.value}}));
+ if($('#joyInvert'))$('#joyInvert').onchange=e=>quiet(command('modules.set',{joystick:{enabled:true,invertY:e.target.checked}}));
  if($('#midiVirtual'))$('#midiVirtual').onchange=e=>quiet(command('modules.set',{midi:{enabled:true,virtualPort:e.target.checked}}));
  $$('[data-desk-set]').forEach(x=>x.onchange=()=>quiet(command('controller.save',{id:'apc40mk2',[x.dataset.deskSet]:x.value})));
  if($('#editApc'))$('#editApc').onclick=()=>import('./controller-editor.js').then(({openControllerEditor})=>openControllerEditor({dialog,command,quiet,toast,esc,icon,fillIcons,getShow:()=>show,getRuntime:()=>runtime,back:settingsDialog}));

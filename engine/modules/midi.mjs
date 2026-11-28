@@ -61,6 +61,8 @@ export class Midi{
    case 'back':cmd('page.back',{});return;
    case 'stop':cmd('cue.stop',{});return;
    case 'clear':cmd('override.release',{});return;
+   // Quick select: the group becomes the desk selection, as if clicked on the desk (the device knobs then work on it).
+   case 'select.group':if(a.group)cmd('selection.group',{group:a.group});return;
    case 'highlight':cmd('highlight.set',{enabled:!e.highlight});return;
    case 'blackout':cmd('blackout.set',{enabled:!e.blackout});return;
    case 'tap':cmd('tempo.tap',{});return;
@@ -95,8 +97,9 @@ export class Midi{
     if(c.led==='rgb')pad(c.id,s&&color(s),st);else want.set(c.id,[APC.ledMessage(c.id,st==='empty'||st==='idle'?0:c.led==='clip'&&st==='paused'?2:1)])}
    else if(a?.do==='master.sound'||a?.do==='bank.sound'){const s=a.do==='master.sound'?this.slotAt(a.n):this.slotAt(a.n,true),on=!!s?.sound&&s.sound.enabled!==false;if(c.led==='rgb')pad(c.id,s?.sound?'#4fd18b':null,!s?.sound?'empty':on?'running':'idle');else want.set(c.id,[APC.ledMessage(c.id,on?1:0)])}
    else if(a?.do==='master.kill'||a?.do==='bank.kill'){const s=a.do==='master.kill'?this.slotAt(a.n):this.slotAt(a.n,true);want.set(c.id,[APC.ledMessage(c.id,s?.soloKill&&e.kills.has('slot:'+s.id)?1:0)])}
+   else if(a?.do==='select.group'&&c.led==='rgb'){const g=e.show.groups.find(x=>x.id===a.group);pad(c.id,a.group==='all'||g?(g?.color??'#7fd3dc'):null,!a.group?'empty':e.selection.group===a.group?'running':'idle')}
    else if(a?.do==='scene'){const sc=e.show.scenes[(a.n??1)-1];pad(c.id,sc&&(sc.color??'#eac28a'),!sc?'empty':e.scene?.id===sc.id?'held':'idle')}
-   else if(c.led==='single'||c.led==='clip'){const on=a?.do==='blackout'?e.blackout:a?.do==='highlight'?e.highlight:a?.do==='go'?!!(e.stackStatus()?.next??e.show.pages[0]):a?.do==='bank.prev'?this.bank>0:a?.do==='bank.next'?(this.bank+1)*8<e.show.masters.slots.length:false;want.set(c.id,[APC.ledMessage(c.id,on?1:0)])}
+   else if(c.led==='single'||c.led==='clip'){const on=a?.do==='blackout'?e.blackout:a?.do==='highlight'?e.highlight:a?.do==='select.group'?!!a.group&&e.selection.group===a.group:a?.do==='go'?!!(e.stackStatus()?.next??e.show.pages[0]):a?.do==='bank.prev'?this.bank>0:a?.do==='bank.next'?(this.bank+1)*8<e.show.masters.slots.length:false;want.set(c.id,[APC.ledMessage(c.id,on?1:0)])}
    else if(c.led==='rgb')want.set(c.id,[APC.ledMessage(c.id,0)]);
   }
   return want;

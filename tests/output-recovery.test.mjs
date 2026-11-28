@@ -27,7 +27,7 @@ test('a socket error while armed reopens the socket; while the adapter is gone i
  assert.equal(out.armed,true);assert.equal(out.status().recovering,true);assert.equal(out.status().failing,true);assert.ok(net.sockets.length>3,'kept retrying');out.send(packets());await settle();assert.equal(net.sent,0,'nothing to send on, and no throw');
  net.bindError=null;await settle(30);assert.equal(out.status().recovering,false);assert.ok(logs.some(l=>/socket reopened/.test(l)));out.send(packets());await settle();assert.equal(net.sent,2);
  net.bindError='EADDRNOTAVAIL';net.sockets.at(-1).emit('error',Error('EPIPE'));await settle(20);out.close();const n=net.sockets.length;await settle(40);assert.equal(net.sockets.length,n,'no retries after disarm');assert.equal(out.status().failing,false);
- await assert.rejects(new Output(()=>{}).arm({source:'10.254.254.254',target:'10.255.255.1'}),/not present on this Mac/);
+ await assert.rejects(new Output(()=>{},{socketFactory:()=>{throw Error('a real socket must never be opened here')},listInterfaces:()=>[{name:'en0',address:'172.16.20.2',netmask:'255.255.255.0',internal:false}]}).arm({source:'10.254.254.254',target:'10.255.255.1'}),/not present on this Mac/);
 });
 
 const fakeOut=()=>({armed:true,sends:[],send(p){this.sends.push(p)},status(){return {armed:this.armed,packets:this.sends.length,interfaces:[]}},async arm(){this.armed=true},close(){this.armed=false}});
@@ -62,4 +62,15 @@ test('this Mac is held awake only while output is armed',{skip:process.platform!
  assert.equal((await e.command('show.check',{network:false})).rows.find(x=>x.id==='awake').state,'pass');
  await e.command('output.disarm',{});assert.equal(e.awake,null);await wait(()=>child.killed||child.exitCode!==null);assert.ok(child.killed||child.exitCode!==null);
  assert.equal(new Engine({output:fakeOut()}).awakeEnabled,false,'never in tests or with an injected output');
+});
+test('when the card changes IP, output follows the adapter on the console subnet and reports it',async()=>{
+ const {net,logs}=rig();let ifs=[{name:'en11',address:'10.0.0.40',netmask:'255.0.0.0',internal:false}],saved=null;const bound=[];
+ const out=new Output(m=>logs.push(m),{socketFactory:()=>{const s=rig().out.socketFactory();const b=s.bind.bind(s);s.bind=(p,a,cb)=>{bound.push(a);b(p,a,cb)};return s},retryMs:5,listInterfaces:()=>ifs,onSource:a=>{saved=a}});
+ // Saved .40 but the card is now .50: arming uses .50.
+ ifs=[{name:'en11',address:'10.0.0.50',netmask:'255.0.0.0',internal:false}];
+ await out.arm({source:'10.0.0.40',target:'10.0.0.1'});assert.equal(bound.at(-1),'10.0.0.50');assert.equal(saved,'10.0.0.50');assert.deepEqual({from:out.status().sourceFollowed.from,to:out.status().sourceFollowed.to},{from:'10.0.0.40',to:'10.0.0.50'});
+ // While armed the IP changes again: the reopened socket follows.
+ ifs=[{name:'en11',address:'10.0.0.60',netmask:'255.0.0.0',internal:false}];out.socket.emit('error',Error('EADDRNOTAVAIL'));await settle(30);assert.equal(bound.at(-1),'10.0.0.60');assert.equal(saved,'10.0.0.60');assert.equal(out.armed,true);
+ // No adapter on the console subnet: arming still refuses.
+ out.close();ifs=[{name:'en0',address:'172.16.20.2',netmask:'255.255.255.0',internal:false}];await assert.rejects(out.arm({source:'10.0.0.40',target:'10.0.0.1'}),/no adapter is on the subnet/);
 });

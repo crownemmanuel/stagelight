@@ -13,7 +13,7 @@ import {CODE_DOC,CODE_LIMITS,checkCodeEffect,codeTiming,effectErrors,clearEffect
 import {Versions,LiveState,writeAtomic} from './safety.mjs';
 import {ShowFiles,showHash} from './show-files.mjs';
 import {render,compose,applyOverrides,finish,blend,blendState,encode,layerEffect,trackFixtures,codeEffect,baseState} from './render.mjs';
-import {Output,validateNetwork,checkConnection} from './output.mjs';
+import {Output,validateNetwork,checkConnection,pickSource} from './output.mjs';
 import {Assistant} from './assistant.mjs';
 const copy=x=>structuredClone(x);
 // Show in Finder: select the file, or open the folder. Never waits on Finder.
@@ -56,7 +56,7 @@ function partKeys(show,cue){const c=partCache.get(cue);if(c?.groups===show.group
  partCache.set(cue,{groups:show.groups,v});return v}
 export class Engine{
  constructor({dataDir,showsDir,output,clock=()=>performance.now()/1000,keepAwake=!output&&process.platform==='darwin'}={}){
-  this.awakeEnabled=keepAwake;this.awake=null;this.dir=dataDir;this.clock=clock;this.logs=[];this.output=output??new Output(m=>this.log(m));this.show=defaults();const seed=new URL('../show-template.json',import.meta.url);if(fs.existsSync(seed)){this.show=migrate(JSON.parse(fs.readFileSync(seed,'utf8')));validateShow(this.show)}
+  this.awakeEnabled=keepAwake;this.awake=null;this.dir=dataDir;this.clock=clock;this.logs=[];this.output=output??new Output(m=>this.log(m));if('onSource' in this.output)this.output.onSource=address=>{if(this.show.settings.source!==address)this.update(n=>{n.settings.source=address})};this.show=defaults();const seed=new URL('../show-template.json',import.meta.url);if(fs.existsSync(seed)){this.show=migrate(JSON.parse(fs.readFileSync(seed,'utf8')));validateShow(this.show)}
   if(dataDir){fs.mkdirSync(dataDir,{recursive:true});const file=path.join(dataDir,'show.json');if(fs.existsSync(file)){const raw=JSON.parse(fs.readFileSync(file,'utf8')),added=!raw.pages;this.show=migrate(raw);validateShow(this.show);if(added)this.save()}else this.save();}
   this.layers=[];this.kills=new Map();this.killVersion=0;this.highlight=false;this.find=null;this.scene=null;this.flashes=new Map();this.bumps=new Map();this.tempo={bpm:null,source:null,taps:[],anchor:null};this.levels=new Map();this.faderOwned=new Set();this.mods=null;this.soundHolds=new Map();this.triggerHolds=new Map();this.agents=new Map();this.net={in:[],out:[],count:{in:0,out:0,rejected:0},listener:{listening:false},presets:{}};this.looks=new Map();this.presetBursts=new Map();this.presetAsks=new Map();this.sendHook=null;this.onNetworkChange=null;this.selection={ids:[],group:'backlights',revision:0};this.lampCommands=new Map();this.revision=1;this.playback=null;this.overrides={};this.fx=[];this.master=1;this.blackout=false;this.held=null;this.fading=null;this.transition=null;this.stack=null;this.release=null;this.programmed=null;this.raw=null;this.preview=null;this.previewFrames=null;this.blind=false;this.blindOverrides={};this.blindRelease=null;this.blindStates=null;this.fxPreview=null;this.requests=new Map();this.listeners=new Set();this.tickCount=0;this.dropped=0;this.lastTick=null;this.undo=[];this.undoShow=null;this.frames=render(this.show,null,0);onEffectError(m=>this.log(m));this.log('Engine ready in preview. Physical output is disarmed.');
   // Show safety (docs/SHOW-SAFETY.md): the lock survives a restart; an unclean live-state file becomes an offer to resume.
@@ -713,7 +713,7 @@ export class Engine{
   if(name==='wall.video.enable'){const before=w.enabled;w.setEnabled(args.enabled);if(w.enabled!==before)this.log(`Wall video ${w.enabled?'on':'off'}`)}
   if(name==='wall.video.probe'){w.setProbe(args);this.log(`Wall video sync probe ${w.probe.enabled?'on':'off'}`)}
   return w.status()}
- outputStatus(){const s=this.show.settings,o=this.output.status();return {armed:o.armed,sending:o.armed&&!o.failing,failing:!!o.failing,recovering:!!o.recovering,sendErrors:o.sendErrors??0,source:s.source,target:s.target,port:s.port??6454,mappings:copy(s.mappings),packets:o.packets,lastSent:o.lastSent,lastError:o.lastError,armedAt:o.armedAt??null,receiver:o.receiver,interfaces:o.interfaces,lastCheck:this.lastCheck??null,note:o.armed&&o.failing?'Armed, but packets are not getting out ('+(o.lastError??'unknown error')+'). Output stays armed and retries every second: check the lighting network cable and adapter.':o.armed?'Sending Art-Net. ArtDMX has no acknowledgment, so watch the rig.':'Output is disarmed: nothing is sent to the rig. Arm output (output.arm) to send Art-Net.'}}
+ outputStatus(){const s=this.show.settings,o=this.output.status();return {armed:o.armed,sending:o.armed&&!o.failing,failing:!!o.failing,recovering:!!o.recovering,sendErrors:o.sendErrors??0,source:s.source,target:s.target,port:s.port??6454,mappings:copy(s.mappings),packets:o.packets,lastSent:o.lastSent,lastError:o.lastError,armedAt:o.armedAt??null,sourceFollowed:o.sourceFollowed??null,adapter:s.adapter??'auto',sourceAdapter:o.sourceAdapter??null,resolved:(()=>{const p=pickSource(s,o.interfaces??[]);return p?{name:p.name,address:p.address}:null})(),receiver:o.receiver,interfaces:o.interfaces,lastCheck:this.lastCheck??null,note:o.armed&&o.failing?'Armed, but packets are not getting out ('+(o.lastError??'unknown error')+'). Output stays armed and retries every second: check the lighting network cable and adapter.':o.armed?'Sending Art-Net. ArtDMX has no acknowledgment, so watch the rig.':'Output is disarmed: nothing is sent to the rig. Arm output (output.arm) to send Art-Net.'}}
  fxSummary(fx){if(!fx)return fx;const {code,...params}=fx.params;return {id:fx.id,name:fx.name,preset:fx.preset,effect:fx.effect,layer:fx.layer,fixtures:fx.fixtures,params}}
  upsert(list,item){const i=list.findIndex(x=>x.id===item.id);if(i<0)list.push(copy(item));else list[i]=copy(item)}
  ensureIds(ids){for(const id of ids)if(!this.show.fixtures.some(f=>f.id===id))throw Error('Unknown fixture '+id)}
@@ -733,7 +733,7 @@ export class Engine{
   if(name==='agent.hello'){const known=this.agents.get(args.session);this.agents.set(args.session,{session:args.session,client:args.client,version:args.version??'',connectedAt:known?.connectedAt??this.clock(),lastSeen:this.clock()});if(!known)this.log(`Agent connected · ${args.client}${args.version?' '+args.version:''}`);return {ok:true}}
   if(name==='status')return this.status(args);if(name==='overview')return this.overview();if(name==='visualizer.status')return this.visualizerStatus();if(name==='patch.report')return this.patchReport();if(name==='network.status')return this.networkStatus();if(name==='look.report')return this.lookReport(args);
   if(name.startsWith('wall.'))return this.wallCommand(name,args);
-  if(name==='output.status')return this.outputStatus();if(name==='output.check'){const c={...this.show.settings,...Object.fromEntries(Object.entries(args).filter(([,v])=>v))};this.lastCheck=await(this.output.check?this.output.check(c):checkConnection(c));this.log(`Connection check · ${c.target} · ${this.lastCheck.ok?'all good':this.lastCheck.steps.filter(x=>!x.ok).map(x=>x.id).join(', ')+' failed'}`);return this.lastCheck}
+  if(name==='output.status')return this.outputStatus();if(name==='output.check'){const c={...this.show.settings,...Object.fromEntries(Object.entries(args).filter(([,v])=>v))};if(!args.source||args.adapter){const pick=pickSource(c,this.output.status().interfaces??[]);if(pick)c.source=pick.address}this.lastCheck=await(this.output.check?this.output.check(c):checkConnection(c));this.log(`Connection check · ${c.target} · ${this.lastCheck.ok?'all good':this.lastCheck.steps.filter(x=>!x.ok).map(x=>x.id).join(', ')+' failed'}`);return this.lastCheck}
   if(name==='target.presets'){const t=this.targetById(args.id);if(args.refresh)this.askPresets(t);return {target:t.id,requested:!!args.refresh,...(this.net.presets[t.id]??{at:null,presets:[]})}}
  if(name==='schema'){const all={version:1,commands:COMMANDS,profiles:PROFILE_DEFS,effects:EFFECTS,presets:this.allPresets(),code:CODE_DOC,icons:ICONS,media:BUILTIN_MEDIA};return args.only?{version:1,...Object.fromEntries(args.only.map(k=>[k,all[k]]))}:all}if(name==='effect.test')return this.effectTest(args);let created;
   if(this.output.armed&&['show.import','show.open','fixture.patch','output.configure','cue.seek','effect.preview'].includes(name))throw Error('Disarm physical output before this operation.');
@@ -816,12 +816,12 @@ export class Engine{
    case 'resume.dismiss':this.resume=null;this.live.write(this.liveSnapshot());break;
    case 'sound.inputs.set':this.update(s=>{const m=new Map(args.replace?[]:(s.audioInputs??[]).map(a=>[a.channel,a.name]));for(const a of args.inputs){const n=a.name.trim();if(n)m.set(a.channel,n);else m.delete(a.channel)}s.audioInputs=[...m].sort((a,b)=>a[0]-b[0]).map(([channel,name])=>({channel,name}))});break;
    // A device change is logged with both names, so a trigger that went deaf can be traced to the moment its input moved.
-   case 'modules.set':{const before=this.show.settings.modules?.sound?.device??null;this.update(s=>{const m=s.settings.modules??={};if(args.sound)m.sound={...m.sound,...args.sound};if(args.midi)m.midi={...m.midi,...args.midi}});const after=this.show.settings.modules?.sound?.device??null;if(after!==before)this.log(`Sound input device · ${before??'none'} → ${after??'none'}`);await this.syncModules();break}
+   case 'modules.set':{const before=this.show.settings.modules?.sound?.device??null;this.update(s=>{const m=s.settings.modules??={};if(args.sound)m.sound={...m.sound,...args.sound};if(args.midi)m.midi={...m.midi,...args.midi};if(args.joystick)m.joystick={...m.joystick,...args.joystick}});const after=this.show.settings.modules?.sound?.device??null;if(after!==before)this.log(`Sound input device · ${before??'none'} → ${after??'none'}`);await this.syncModules();break}
    // Re-import the module files from disk and restart the helper: sound triggers and the APC40 drop for about a second.
    case 'modules.reload':{if(!this.mods)throw Error('No module is on: nothing to reload');await this.mods.close();this.mods=null;this.modsVersion=(this.modsVersion??0)+1;await this.syncModules();
     this.log(`Modules reloaded from disk (version ${this.modsVersion}): sound triggers and the APC40 were away for a moment`);created={version:this.modsVersion};break}
    case 'sound.meter':case 'sound.test':case 'midi.test':case 'controller.test':{const which=name.startsWith('sound')?'sound':'midi',mod=this.mods?.[which];if(!mod)throw Error(this.moduleOff(which));created=await mod.command(name,args);break}
-   case 'controller.save':this.update(s=>{const list=s.controllers??=[];let c=list.find(x=>x.id===args.id);if(!c)list.push(c={id:args.id,model:args.model??'apc40mk2',map:{}});Object.assign(c.map,args.map??{});for(const k of ['name','deskNumbers','deskColors'])if(args[k])c[k]=args[k]});this.mods?.changed(true);break;
+   case 'controller.save':for(const [k,a] of Object.entries(args.map??{}))if(a.do==='select.group'&&a.group!=='all'&&!this.show.groups.some(g=>g.id===a.group))throw Error(`Unknown group ${a.group??'(none)'} for ${k}: give a group id from status show.groups, or all`);this.update(s=>{const list=s.controllers??=[];let c=list.find(x=>x.id===args.id);if(!c)list.push(c={id:args.id,model:args.model??'apc40mk2',map:{}});Object.assign(c.map,args.map??{});for(const k of ['name','deskNumbers','deskColors'])if(args[k])c[k]=args[k]});this.mods?.changed(true);break;
    case 'controller.reset':this.update(s=>{s.controllers=(s.controllers??[]).filter(c=>c.id!==args.id)});this.mods?.changed(true);break;
    case 'masters.key':{if(!args.clear&&!args.key)throw Error('Give a key, or clear:true');this.update(s=>setMasterKey(s,args.slot,args.clear?null:args.key,args.conflict));break}
    case 'masters.save':this.update(s=>{if(args.slots)s.masters.slots=args.slots;if(args.desk)s.masters.desk=args.desk});for(const id of [...this.flashes.keys()])if(!this.show.masters.slots.some(m=>m.id===id&&m.cue===this.flashes.get(id)))this.flashes.delete(id);for(const [id,cue] of [...this.bumps])if(!this.show.masters.slots.some(m=>m.id===id&&m.cue===cue))this.bumps.delete(id);break;
@@ -858,6 +858,13 @@ export class Engine{
     this.ensureIds([args.id]);if(!['rogue','mh7','beam200','beam7r'].includes(this.show.fixtures.find(f=>f.id===args.id).profile))throw Error('Select a verified moving head');
     if(this.playback&&!this.playback.paused){this.playback.offset=this.elapsed();this.playback.paused=true;}
     const f=this.frames.find(f=>f.id===args.id);this.overrides[args.id]={...(this.overrides[args.id]??{}),pan:f.pan,tilt:f.tilt};break;
+   }
+   case 'calibration.home':{
+    const ids=args.ids??(args.group?this.show.groups.find(g=>g.id===args.group)?.fixtures:this.selection.ids);
+    if(!ids)throw Error('Unknown group '+args.group);if(!ids.length)throw Error('Nothing to set: give ids or group, or select moving heads');this.ensureIds(ids);
+    const now=new Map(this.frames.map(f=>[f.id,f])),heads=new Set(['rogue','mh7','beam200','beam7r']),clamp=(v,[a,b])=>Math.min(b,Math.max(a,v)),homes=[];
+    this.update(s=>{for(const id of ids){const f=s.fixtures.find(f=>f.id===id),fr=now.get(id);if(!heads.has(f.profile)||!fr)continue;const c=f.calibration;c.home=[clamp(fr.pan,c.panRange),clamp(fr.tilt,c.tiltRange)];homes.push({id,home:[...c.home]})}});
+    if(!homes.length)throw Error('No moving heads in that set');this.log(`Home set for ${homes.length} head${homes.length===1?'':'s'}`);created={homes};break;
    }
    case 'calibration.align':{
     this.ensureIds([args.id]);const frame=this.frames.find(f=>f.id===args.id);
@@ -1063,12 +1070,12 @@ export class Engine{
  }
 // Modules (docs/MIDI-AND-SOUND.md) are imported only while one is on; when none is, nothing of them exists.
  async syncModules(){
-  const m=this.show.settings.modules??{},on=!!(m.sound?.enabled||m.midi?.enabled);
+  const m=this.show.settings.modules??{},on=!!(m.sound?.enabled||m.midi?.enabled||m.joystick?.enabled);
   if(on&&!this.mods){const v=this.modsVersion?'?v='+this.modsVersion:'',{Modules}=await import('./modules/index.mjs'+v);this.mods=new Modules(this,v)}
   if(this.mods){if(on)await this.mods.apply(m);else{await this.mods.close();this.mods=null;this.log('Modules off')}}
  }
- moduleOff(name){return `The ${name==='sound'?'sound':'MIDI'} module is off: turn it on with modules.set {${name}:{enabled:true}}.`}
- modulesStatus(){const m=this.show.settings.modules??{};return {version:this.modsVersion??0,sound:{enabled:!!m.sound?.enabled,device:m.sound?.device??null,inputs:this.show.audioInputs??[],...(this.mods?.sound?.summary()??{})},midi:{enabled:!!m.midi?.enabled,virtualPort:m.midi?.virtualPort!==false,...(this.mods?.midi?.summary()??{})},helper:this.mods?.io?.summary()??{running:false}}}
+ moduleOff(name){return `The ${{sound:'sound',midi:'MIDI',joystick:'joystick'}[name]??name} module is off: turn it on with modules.set {${name}:{enabled:true}}.`}
+ modulesStatus(){const m=this.show.settings.modules??{};return {version:this.modsVersion??0,sound:{enabled:!!m.sound?.enabled,device:m.sound?.device??null,inputs:this.show.audioInputs??[],...(this.mods?.sound?.summary()??{})},midi:{enabled:!!m.midi?.enabled,virtualPort:m.midi?.virtualPort!==false,...(this.mods?.midi?.summary()??{})},joystick:{enabled:!!m.joystick?.enabled,speed:m.joystick?.speed??'normal',invertY:!!m.joystick?.invertY,...(this.mods?.joystick?.summary()??{})},helper:this.mods?.io?.summary()??{running:false}}}
  // What is live, for a resume after a crash or restart (docs/SHOW-SAFETY.md): every running cue with its position, master
  // levels, the programmer and its effects, kills and blackout as well as the scene, page, master, tempo and lock.
  liveSnapshot(){const st=this.stack;return {clean:false,at:new Date().toISOString(),armed:!!this.output.armed,scene:this.scene?.id??null,stack:st?{page:st.page,entry:st.entry}:null,master:this.master,tempo:this.tempo.bpm,locked:this.locked,
