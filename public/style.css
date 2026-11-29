@@ -1072,3 +1072,14 @@ body{grid-template-columns:minmax(0,1fr)}
 .dmx-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:6px 0}
 .dmx-grid input{width:100%}
 .remote-key{margin:10px 0}.remote-key code{display:block;padding:8px 10px;border-radius:var(--r);background:var(--card2);border:1px solid var(--line);font-size:12px;word-break:break-all;user-select:all}
+/* Dropbox sync (docs/CLOUD-SYNC.md): the pill by the show name and the "newer version" bar over the stage. */
+.cloud-pill{display:inline-flex;align-items:center;gap:6px;background:none;border:1px solid var(--line);border-radius:var(--pill);color:var(--muted);font:inherit;font-size:12px;font-weight:600;padding:4px 10px;cursor:pointer;white-space:nowrap}
+.cloud-pill[hidden]{display:none}.cloud-pill:hover{color:var(--text);background:var(--card2)}.cloud-pill .i{width:15px;height:15px}
+.cloud-pill.ok{color:var(--muted)}.cloud-pill.ok>span[data-icon]{color:#7fd3dc}.cloud-pill.newer,.cloud-pill.attention{color:var(--warm);border-color:var(--warm)}.cloud-pill.busy>span[data-icon]{animation:cloudPulse 1s ease-in-out infinite alternate}
+@keyframes cloudPulse{from{opacity:.35}to{opacity:1}}
+.output-hint.cloud-hint{top:112px;background:#112430e6;border-color:#7fd3dc}.output-hint.cloud-hint>span[data-icon]{color:#7fd3dc}
+.cloud-conflicts{display:flex;flex-direction:column;gap:8px;max-height:46vh;overflow:auto;margin:10px 0}
+.cloud-conflict{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:var(--r)}
+.cloud-conflict strong{font-size:13px;overflow-wrap:anywhere}.cloud-conflict small{grid-column:1/-1;color:var(--muted)}
+.cloud-changes{color:var(--muted);font-size:12px}.cloud-changes summary{cursor:pointer}.cloud-changes ul{margin:6px 0 0;padding-left:18px;max-height:160px;overflow:auto}
+.cloud-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.cloud-row input{flex:1;min-width:160px}

@@ -1,6 +1,6 @@
 # Show files: Save, Save As, Open
 
-Added 2026-10-31. Shows can be saved as named files in a folder on this Mac and opened again, like documents in any Mac app. Export / Import stay for moving a show by hand.
+Added 2026-10-31. Shows can be saved as named files in a folder on this Mac and opened again, like documents in any Mac app. Export / Import stay for moving a show by hand. To keep a show file in step between Macs (home and venue), see docs/CLOUD-SYNC.md (Dropbox sync).
 
 ## On the desk
 
