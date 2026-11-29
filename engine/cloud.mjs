@@ -6,6 +6,7 @@ import {execFileSync,spawn} from 'node:child_process';
 import {writeAtomic} from './safety.mjs';
 import {showHash} from './show-files.mjs';
 import {mergeShows,same} from './merge.mjs';
+import {blocked} from './engine.mjs';
 // Cloud sync of show files through Dropbox (docs/CLOUD-SYNC.md). The operator signs in once per Mac in the browser
 // (OAuth 2 with PKCE: no password and no app secret ever reach StageLight); the refresh token is kept in
 // <data>/cloud-sync.json (owner-only), never in the show, its versions, exports or the log. The open show file
@@ -165,8 +166,8 @@ export class CloudSync{
 
  // ── Sync ──
  guard(what){
-  if(this.engine.output.armed)throw Error(`Output is armed: ${what} after the show (turn output off first). Nothing was changed; your show stays as it is.`);
-  if(this.engine.locked)throw Error(`The performance lock is on: unlock it to ${what}. Nothing was changed.`);
+  if(this.engine.output.armed)throw blocked('armed',`Output is armed: ${what} after the show (turn output off first). Nothing was changed; your show stays as it is.`);
+  if(this.engine.locked)throw blocked('locked',`The performance lock is on: unlock it to ${what}. Nothing was changed.`);
  }
  // Writes the show to its local file so the Mac's own copy matches what is in Dropbox.
  saveLocal(name){const e=this.engine,saved=e.files.write(name,e.show);e.files.track(saved.name,e.show);e.savedRevision=e.revision;return saved}
@@ -213,7 +214,7 @@ export class CloudSync{
  }
  async openRemote({name,discard}){
   this.guard('open a show from Dropbox');const e=this.engine;
-  if(e.revision!==e.savedRevision&&!discard)throw Error(`The current show has unsaved changes${e.files.current?' to “'+e.files.current.name+'”':''}. Save it first, or pass discard:true (it is kept in show versions).`);
+  if(e.revision!==e.savedRevision&&!discard)throw blocked('unsaved',`The current show has unsaved changes${e.files.current?' to “'+e.files.current.name+'”':''}. Save it first, or pass discard:true (it is kept in show versions).`,{discard:true});
   const d=await this.download(name),local=e.files.find(d.name);
   if(local)try{e.versions.snapshot(e.files.read(local.name).show,'before-cloud-open')}catch{}
   e.replaceShow({...d.show,settings:e.show.settings},'before-open');this.saveLocal(local?.name??d.name);this.setBase(local?.name??d.name,e.show,d.rev,{revision:d.revision??undefined,computer:d.computer??undefined});
