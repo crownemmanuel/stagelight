@@ -7,7 +7,8 @@ StageLight talks to LiveStage, the Sound app, a camera-control app and anything 
 | | Default | Notes |
 |---|---|---|
 | StageLight OSC listen port | **1461** UDP | ☰ → Network & triggers. Dev desks use other ports (1471, 1481). |
-| Bind | **This Mac only** (127.0.0.1) | Switch to *Show network* to listen on all interfaces; then only allowlisted IPs are heard (`*` = any device). |
+| Bind | **This Mac only** (127.0.0.1) | Turn on **Other computers** (Settings, or ☰ → Network & triggers) to listen on all interfaces: any computer on this Mac's local network is heard, no allowlist. |
+| Code | none | Optional digits set in Settings → Other computers. Send it once as a string argument of `/stagelight/ping` (`i:replyPort s:code`); that address is then heard until the code changes. Before that, every message gets `/stagelight/error s:address s:"…needs its code…"`. |
 | Replies | to the sender's IP and source port | `/stagelight/ping i:port` replies to that port instead. |
 
 Arguments are OSC strings, int32 or float32 (bundles are accepted). Pages and cues can be given **by ID, by name (case-insensitive) or by 1-based number**, as a string or an int. Commands set state, so a repeated packet is harmless; add a unique `requestId` string to GO/trigger messages to make retries exactly-once.
@@ -16,7 +17,7 @@ Arguments are OSC strings, int32 or float32 (bundles are accepted). Pages and cu
 
 | Address | Arguments | Does |
 |---|---|---|
-| `/stagelight/ping` | `[i:replyPort]` | Replies `/stagelight/hello s:"StageLight" s:version i:armed s:runningPage s:runningCue i:catalogRevision` |
+| `/stagelight/ping` | `[i:replyPort] [s:code]` | Replies `/stagelight/hello s:"StageLight" s:version i:armed s:runningPage s:runningCue i:catalogRevision` |
 | `/stagelight/catalog` | `[i:replyPort]` | Replies with everything another app can pick from (below) |
 | `/stagelight/go` | `[s:page] [s:requestId]` | GO the next cue of that page's cue list (default: the page that is running). Auto-follow cues continue by themselves. |
 | `/stagelight/go/cue` | `s:page s\|i:cue [s:requestId]` | GO a specific cue of a page (cue = entry ID, number or name). |
@@ -92,4 +93,4 @@ LiveStage can stream its wall picture (the **program** monitor by default, or it
 
 ## Readback and testing
 
-`lights_network_status` (and the Recent messages list) shows the listener, the allowlist, every inbound message with sender, result and handling time in ms, and every outbound send. Measured on a MacBook (same machine, loopback): a GO sent over UDP is handled in ≈1 ms and its announcement arrives back in ≈2 ms median.
+`lights_network_status` (and the Recent messages list) shows the listener (and whether a code is needed), every inbound message with sender, result and handling time in ms, and every outbound send. Measured on a MacBook (same machine, loopback): a GO sent over UDP is handled in ≈1 ms and its announcement arrives back in ≈2 ms median.

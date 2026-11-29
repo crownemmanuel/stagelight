@@ -17,7 +17,7 @@ Give this whole file to whoever builds the receiving app. It builds on the OSC s
 | app → StageLight | **OSC over UDP** to StageLight's port **1461** | Asking for the current look, asking for the zone list, sending feedback, and the existing GO, trigger and ping messages |
 
 * StageLight's own HTTP API listens on the StageLight Mac only (localhost, with a session token), so other apps **must not** call it. Talk to StageLight over OSC. StageLight talks to the app over HTTP or OSC, whichever the operator picks for that target.
-* By default, StageLight's OSC listener accepts only senders on the same Mac. For a second machine, the operator switches it to *Show network* and adds the app's IP to the allowlist (☰ → Network & triggers).
+* By default, StageLight's OSC listener accepts only senders on the same Mac. For a second machine, the operator turns on **Settings → Other computers** (or *Other computers* in ☰ → Network & triggers): any computer on the same network is then heard, with the optional code sent once in `/stagelight/ping i:replyPort s:code`.
 * Both apps should run on a trusted show network. HTTP sends carry no authentication. If the app needs some, put a secret path segment in the URL, for example `http://10.0.0.20:9200/stagelight/7f3a…`.
 
 ### What the receiving app needs to give the StageLight operator

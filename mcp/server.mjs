@@ -6,24 +6,28 @@ import fs from 'node:fs';
 import {COMMANDS} from '../engine/spec.mjs';
 import {briefReply} from './brief.mjs';
 const VERSION=(()=>{try{return JSON.parse(fs.readFileSync(new URL('../package.json',import.meta.url),'utf8')).version}catch{return '0.0.0'}})();
-const base=process.env.LIGHTS_URL??'http://127.0.0.1:1460';
-// Another computer's engine (docs/REMOTE-ACCESS.md) only with its remote access key: LIGHTS_KEY, sent as a Bearer header to
-// the remote access port. Without a key only this Mac's engine, which hands its session token to local callers.
-const key=process.env.LIGHTS_KEY?.trim()||null;
-const url=new URL(base);if(!key&&!['127.0.0.1','localhost','[::1]'].includes(url.hostname))throw Error('A StageLight engine on another computer needs its remote access key: set LIGHTS_KEY (from Settings → Remote access on the show computer) and point LIGHTS_URL at its remote access port, or run this MCP server on the show computer over ssh. See docs/REMOTE-ACCESS.md.');
+// Another computer's engine (docs/REMOTE-ACCESS.md): LIGHTS_URL=<its IP> (or http://<IP>:1462) once Settings → Other
+// computers is on there, plus LIGHTS_CODE when it has a code (sent as a Bearer header; LIGHTS_KEY is the old name).
+// This Mac's own engine hands its session token to local callers instead.
+const LOCAL=['127.0.0.1','localhost','[::1]'];
+const base=(()=>{const raw=(process.env.LIGHTS_URL??'http://127.0.0.1:1460').trim().replace(/\/+$/,''),u=new URL(/^https?:\/\//i.test(raw)?raw:'http://'+raw);
+ // The desk's own port (1460) only answers that Mac itself: another computer always uses 1462.
+ if(!LOCAL.includes(u.hostname)&&(!u.port||u.port==='1460'))u.port='1462';return u.origin})();
+const remote=!LOCAL.includes(new URL(base).hostname)||!!process.env.LIGHTS_CODE||!!process.env.LIGHTS_KEY;
+const code=(process.env.LIGHTS_CODE??process.env.LIGHTS_KEY)?.trim()||null;
 const names=Object.fromEntries(Object.keys(COMMANDS).filter(k=>!COMMANDS[k].internal).map(k=>['lights_'+k.replaceAll('.','_'),k]));
 // Tell the desk an agent is here (and keep telling it), so Connect an agent can show Connected.
 const session='mcp-'+crypto.randomUUID().slice(0,12);let client={name:'MCP client',version:''},heartbeat;
 const hello=()=>execute('agent.hello',{session,client:String(client.name||'MCP client').slice(0,100),version:String(client.version??'').slice(0,40)}).catch(()=>{});
 // The session token is kept between calls and fetched again when the engine has restarted (it then refuses the old one).
-let token=null;const down=()=>Error(key?`StageLight cannot be reached at ${base}. Check that the show computer is on this network (or VPN), that remote access is on there (Settings → Remote access) and that LIGHTS_URL uses its remote access port.`:`StageLight is not running at ${base}. Open the StageLight app, or start its engine, then try again.`);
+let token=null;const down=()=>Error(remote?`StageLight cannot be reached at ${base}. Check that the show computer is on this network (or VPN) and that Settings → Other computers is on there.`:`StageLight is not running at ${base}. Open the StageLight app, or start its engine, then try again.`);
 async function execute(name,args){
  for(let attempt=0;;attempt++){
-  if(!key&&!token)try{token=(await fetch(base+'/api/session').then(r=>r.json())).token}catch{throw down()}
-  const auth=key?{authorization:'Bearer '+key}:{'x-lights-token':token};
+  if(!remote&&!token)try{token=(await fetch(base+'/api/session').then(r=>r.json())).token}catch{throw down()}
+  const auth=remote?(code?{authorization:'Bearer '+code}:{}):{'x-lights-token':token};
   let response;try{response=await fetch(base+'/api/command',{method:'POST',headers:{'content-type':'application/json',...auth},body:JSON.stringify({command:name,args})})}catch{token=null;throw down()}
   const result=await response.json().catch(()=>({error:`The engine sent a reply that could not be read (HTTP ${response.status})`}));
-  if(!key&&response.status===403&&attempt===0&&/token/i.test(result.error??'')){token=null;continue}
+  if(!remote&&response.status===403&&attempt===0&&/token/i.test(result.error??'')){token=null;continue}
   // A refusal the operator can get past carries blocked {code, override?}: name it, and the args that would do it anyway
   // (only with the operator's go-ahead; turning output off or unlocking is theirs to decide).
   const b=result.blocked,how=b?` [blocked: ${b.code}${b.override?`; with the operator's go-ahead, repeat with ${JSON.stringify(b.override)}`:''}]`:'';

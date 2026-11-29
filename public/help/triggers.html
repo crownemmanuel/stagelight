@@ -9,8 +9,9 @@
 <li>Open <strong>☰ → Network &amp; triggers</strong>.</li>
 <li>Under <strong>Allow other apps to trigger</strong>, choose who may send:
  <ul><li><strong>This Mac only</strong>: apps running on this computer. This is the default.</li>
- <li><strong>Show network</strong>: other computers too. Type their IP addresses, separated by commas (for example <code>192.168.1.20, 192.168.1.31</code>), or <code>*</code> for any device. Messages from anyone else are ignored and counted as rejected.</li></ul></li>
-<li>Leave the port at <strong>1461</strong> unless something else uses it, then press <strong>Save</strong>. The top line should read <em>Listening on …:1461</em>.</li>
+ <li><strong>Other computers</strong>: any computer on this Mac's network (or a VPN such as Tailscale) can send. Nothing to type: the other app only needs this Mac's IP. This is the same switch as <strong>Settings → Other computers</strong>, which shows this Mac's address.</li></ul></li>
+<li>Optional: set a <strong>code</strong> (digits, like <code>345677</code>) in <strong>Settings → Other computers</strong>. Another computer is then heard once it has sent <code>/stagelight/ping</code> with the code as a text argument (LiveStage: type the same code in Settings → StageLight). Until then it gets <code>/stagelight/error</code> saying the code is needed.</li>
+<li>Leave the port at <strong>1461</strong> unless something else uses it. The top line should read <em>Listening on 0.0.0.0:1461</em>.</li>
 </ol>
 
 <h2>2. Point the other app at StageLight</h2>

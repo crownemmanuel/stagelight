@@ -37,8 +37,8 @@ test('Named triggers map to safe commands only; network config persists across i
  const r=await e.command('trigger.fire',{id:'chorus',requestId:'t1'});assert.equal(r.created.command,'page.go');assert.equal(e.runtime().stack.entry,'b');assert.equal((await e.command('trigger.fire',{id:'chorus',requestId:'t1'})).duplicate,true);
  await assert.rejects(e.command('trigger.save',{trigger:{id:'bad',name:'Bad',command:'output.arm',args:{}}}),/unsupported/);
  await assert.rejects(e.command('trigger.save',{trigger:{id:'bad2',name:'Bad',command:'page.go',args:{id:'nope',extra:1}}}),/unknown field/);
- let changed;e.onNetworkChange=c=>changed=c;await e.command('network.configure',{bind:'lan',allow:['192.168.1.20']});assert.deepEqual(changed,{bind:'lan',port:1461,allow:['192.168.1.20']});
- await e.command('show.import',{show:{...structuredClone(e.show),settings:{...e.show.settings,osc:{bind:'loopback',allow:[]}}}});assert.equal(e.show.settings.osc.bind,'lan','this Mac keeps its listener');
+ let changed;e.onNetworkChange=c=>changed=c;await e.command('network.configure',{port:1470});assert.deepEqual(changed,{port:1470});
+ await e.command('show.import',{show:{...structuredClone(e.show),settings:{...e.show.settings,osc:{bind:'loopback',allow:[]}}}});assert.equal(e.show.settings.osc.port,1470,'this Mac keeps its listener');
  const status=await e.command('network.status');assert.ok(status.addresses.some(a=>a.address==='/stagelight/go/cue'));assert.equal(status.triggers.length,1);
 });
 

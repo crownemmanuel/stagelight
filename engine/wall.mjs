@@ -66,7 +66,7 @@ export class WallLink{
  ingest(req,socket,head){
   const from=req.socket.remoteAddress??'';let url;try{url=new URL(req.url,'http://x')}catch{return refuse(socket,'400 Bad Request','Bad URL')}
   if(url.pathname!=='/wall/in')return refuse(socket,'404 Not Found','The wall video ingest is /wall/in');
-  if(!loopback(from)&&!this.allowed(from)){this.counts.refused++;this.log(`Wall video: refused a sender from ${from} (not this Mac and not in the OSC allowlist)`);return refuse(socket,'403 Forbidden','This address is not allowed: add it to StageLight\'s OSC allowlist (show network)')}
+  if(!loopback(from)&&!this.allowed(from,url)){this.counts.refused++;this.log(`Wall video: refused a sender from ${from} (Other computers is off, the sender is not on this network, or the code is missing)`);return refuse(socket,'403 Forbidden','Not let in: turn on Settings → Other computers on the show computer, connect from the same network, and add ?code=<code> when it has a code')}
   const ws=upgrade(req,socket,head,{maxMessage:MAX_FRAME});if(!ws)return;
   if(this.source){const old=this.source;old.replaced=true;old.ws.close(1000,'Replaced by a new sender');this.dropSource(old)}
   const src={ws,address:from,hello:null,connectedAt:new Date().toISOString(),pings:new Map(),nextPing:1,timer:null,quick:null,ticks:0,armed:null};this.source=src;this.counts.senders++;

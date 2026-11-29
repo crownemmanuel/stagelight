@@ -17,6 +17,7 @@ import {watchDesk} from './engine/desk-build.mjs';
 import {WallLink} from './engine/wall.mjs';
 import {refuse} from './engine/ws.mjs';
 import {RemoteAccess} from './engine/remote.mjs';
+import {Peers,PEER_PORT} from './engine/peers.mjs';
 import {briefReply} from './mcp/brief.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.LIGHTS_PORT??1460);
@@ -149,7 +150,7 @@ const server=http.createServer(async(req,res)=>{
  }
 });
 // Show-control network: one UDP socket receives triggers and sends to targets, so replies come from our listen port.
-// Loopback by default; LAN mode only accepts allowlisted IPs. Everything runs through the same engine commands.
+// Loopback by default; all networks while Other computers is on (Settings). Everything runs through the same engine commands.
 let osc=null;const loopback=a=>a==='127.0.0.1'||a==='::1'||a==='::ffff:127.0.0.1';
 // With a callback, a failed reply (host unreachable) is dropped instead of reaching the socket's error handler,
 // which would wrongly report the listener as down.
@@ -160,10 +161,17 @@ function legacy(address,args){switch(address){
  case '/lights/blackout':if(args[0]!==0&&args[0]!==1)throw Error('Expected 0 or 1');return {command:'blackout.set',args:{enabled:args[0]===1}};
  case '/lights/master':return {command:'master.set',args:{value:args[0]}};
  default:throw Error('Unknown OSC address '+address)}}
+// Another computer is heard while Other computers is on (engine/remote.mjs): any sender on this Mac's local network, and,
+// when a code is set, once it has sent /stagelight/ping with the code as a string argument (that address is then let in
+// until the code changes). A refused sender gets one /stagelight/error saying why, so LiveStage can show it.
+const isPing=a=>a==='/stagelight/ping'||a==='/stagelight/ping/';
 async function onOSC(msg,rinfo){
- const cfg=engine.show.settings.osc??{bind:'loopback',allow:[]};
- if(!loopback(rinfo.address)&&!(cfg.bind==='lan'&&(cfg.allow.includes('*')||cfg.allow.includes(rinfo.address)))){engine.netIn({at:new Date().toISOString(),from:rinfo.address,address:'(blocked)',ok:false,result:'Sender not in allowlist'});return}
- let messages;try{messages=decodePacket(msg)}catch(e){engine.netIn({at:new Date().toISOString(),from:rinfo.address,address:'(invalid)',ok:false,result:e.message});return}
+ let messages;try{messages=decodePacket(msg)}catch(e){if(loopback(rinfo.address)||remoteAccess.enabled)engine.netIn({at:new Date().toISOString(),from:rinfo.address,address:'(invalid)',ok:false,result:e.message});return}
+ // The code rides on a ping as its string argument; the ping is routed without it (the reply port stays the int).
+ let code=null;for(const m of messages)if(isPing(m.address)){const s=m.args.find(a=>typeof a==='string');if(s!==undefined)code=s;m.args=m.args.filter(a=>typeof a!=='string')}
+ if(!loopback(rinfo.address)){const no=remoteAccess.admit(rinfo.address,code);
+  if(no){engine.netIn({at:new Date().toISOString(),from:rinfo.address,address:messages[0]?.address??'(blocked)',ok:false,result:no.error});if(no.code!=='off'&&no.code!=='not-local')reply('/stagelight/error',[messages[0]?.address??'',no.error.slice(0,200)],rinfo);return}
+  remoteAccess.seen(rinfo.address,'osc')}
  for(const {address,args} of messages){
   const t0=performance.now(),row={at:new Date().toISOString(),from:`${rinfo.address}:${rinfo.port}`,address,args:args.slice(0,6).map(a=>typeof a==='string'?a.slice(0,60):a)};
   try{
@@ -176,13 +184,14 @@ async function onOSC(msg,rinfo){
    if(route.feedback){row.result=engine.feedback(route.feedback,rinfo.address);row.ok=true;continue}
    if(route.presets){row.result=engine.receivePresets(route.presets,rinfo);row.ok=true;continue}
    const result=await execute(route.command,route.args,{lean:true});row.ok=true;row.result=result.duplicate?'duplicate':route.command;
+   if(!loopback(rinfo.address))remoteAccess.record(rinfo.address,route.command,{via:'osc'});
    if(address.startsWith('/lights/'))reply('/lights/ack',[String(args[1]??''),route.command,result.duplicate?'duplicate':'accepted'],rinfo);
   }catch(e){row.ok=false;row.result=e.message;engine.log('OSC rejected: '+e.message);reply(address.startsWith('/lights/')?'/lights/error':'/stagelight/error',[address,e.message.slice(0,200)],rinfo)}
   finally{row.ms=+(performance.now()-t0).toFixed(2);engine.netIn(row)}
  }
 }
 function listenOSC(cfg){
- const portToUse=Number(process.env.LIGHTS_OSC_PORT??cfg?.port??1461),host=cfg?.bind==='lan'?'0.0.0.0':'127.0.0.1';
+ const portToUse=Number(process.env.LIGHTS_OSC_PORT??cfg?.port??1461),host=remoteAccess.enabled?'0.0.0.0':'127.0.0.1';
  try{osc?.close()}catch{}const socket=dgram.createSocket('udp4');osc=socket;engine.net.listener={listening:false,address:host,port:portToUse};
  socket.on('message',(m,r)=>{onOSC(m,r).catch(e=>report('OSC',e))});socket.on('error',e=>{engine.net.listener={listening:false,address:host,port:portToUse,error:e.message};engine.log('OSC unavailable: '+e.message)});
  socket.bind(portToUse,host,()=>{engine.net.listener={listening:true,address:host,port:portToUse}});
@@ -203,11 +212,13 @@ engine.sendHook=async(target,packet)=>{
 const wallPort=process.env.LIGHTS_WALL_PORT??'1455';let wall=null;
 const pumpDelta=()=>{if(!deltaClients.size)return;const m=stream.next(engine.runtime());if(m)write(deltaClients,'data: '+JSON.stringify(m)+'\n\n')};
 if(wallPort!=='off'&&Number.isInteger(Number(wallPort))){
- const lan=a=>{const cfg=engine.show.settings.osc??{},ip=a.replace(/^::ffff:/,'');return cfg.bind==='lan'&&!!(cfg.allow?.includes('*')||cfg.allow?.includes(ip))};
+ // Same rule as OSC and HTTP: a computer on this network while Other computers is on, with ?code= when a code is set (or
+// already let in by an OSC ping with the code, which LiveStage sends).
+const lan=(a,url)=>!remoteAccess.admit(a,url?.searchParams.get('code')??null);
  wall=new WallLink({port:Number(wallPort),version,dataDir,armed:()=>engine.output.armed,allowed:lan,log:m=>engine.log(m),onLive:on=>{engine.afterTick=on?pumpDelta:null},onSource:info=>{engine.wallSource=info}});engine.wall=wall;
 }
-// Remote access (docs/REMOTE-ACCESS.md): off by default. When the operator turns it on, a second listener (port 1462, or
-// LIGHTS_REMOTE_PORT) admits allowlisted addresses that send the remote access key (engine/remote.mjs), and answers only
+// Other computers (docs/REMOTE-ACCESS.md): off by default. When the operator turns it on, a second listener (port 1462, or
+// LIGHTS_REMOTE_PORT) admits computers on this Mac's local network, with the code when one is set (engine/remote.mjs), and answers only
 // these: no desk, no session token, no event stream, no media. Commands go through the same queue with {remote:{ip}},
 // so the engine refuses what only a person at this Mac may do and logs each with its address. Replies carry the brief
 // runtime an MCP client uses, not every fixture's frame.
@@ -225,8 +236,13 @@ const remoteRoute=async(req,res,{ip})=>{
   return json(res,404,{error:'Not found: remote access answers POST /api/command, GET /api/schema and GET /api/session'});
  }catch(e){if(res.headersSent){res.destroy();return}json(res,e.status===413?413:400,{error:e.message,...(e.blocked?{blocked:e.blocked}:{})})}
 };
+// Other StageLights on the lighting network (engine/peers.mjs): UDP LIGHTS_PEER_PORT (default 1463, `off` disables), so
+// arming refuses while another StageLight already sends the same universes to the console, and Take over can stop it.
+const peerPort=process.env.LIGHTS_PEER_PORT??String(PEER_PORT);
+if(peerPort!=='off'&&Number.isInteger(Number(peerPort))){engine.peers=new Peers({port:Number(peerPort),log:m=>engine.log(m),state:()=>engine.peerState(),onYield:by=>engine.yieldOutput(by)});engine.peers.start().catch(e=>engine.log('StageLight finder: '+e.message))}
 const remotePort=process.env.LIGHTS_REMOTE_PORT?Number(process.env.LIGHTS_REMOTE_PORT):null;
-const remoteAccess=new RemoteAccess({dataDir,portOverride:Number.isInteger(remotePort)&&remotePort>0?remotePort:null,log:m=>engine.log(m),route:remoteRoute});engine.remote=remoteAccess;
+const remoteAccess=new RemoteAccess({dataDir,portOverride:Number.isInteger(remotePort)&&remotePort>0?remotePort:null,log:m=>engine.log(m),route:remoteRoute,
+ ports:()=>({osc:engine.net.listener?.port??engine.show.settings.osc?.port??1461,wall:wall?.listening?wall.port:null}),onChange:()=>listenOSC(engine.show.settings.osc),legacyLan:engine.show.settings.osc?.bind==='lan'});engine.remote=remoteAccess;
 server.on('upgrade',(req,socket,head)=>{
  try{
   if(![`localhost:${port}`,`127.0.0.1:${port}`].includes(req.headers.host))return refuse(socket,'403 Forbidden','Local host only');
@@ -236,7 +252,7 @@ server.on('upgrade',(req,socket,head)=>{
  }catch(e){report('Wall video view',e);try{socket.destroy()}catch{}}
 });
 server.on('error',e=>{console.error(e.message);process.exitCode=1;try{osc?.close()}catch{}remoteAccess.close().catch(()=>{});try{wall?.close()}catch{}clearInterval(streamTimer);Promise.resolve().then(()=>engine.close()).catch(err=>console.error(err.message)).finally(()=>process.exit(1))});
-server.listen(port,'127.0.0.1',()=>{engine.start();wall?.listen().then(w=>{if(w.listening)console.log(`Wall video ingest ws://0.0.0.0:${w.port}/wall/in`)});remoteAccess.apply().then(()=>{if(remoteAccess.listening)console.log(`Remote access http://${remoteAccess.config.bind}:${remoteAccess.port} (key and allowlist required)`)}).catch(e=>engine.log('Remote access: '+e.message));console.log(`LIGHTS_READY http://127.0.0.1:${port} · preview only · data ${dataDir}`)});
+server.listen(port,'127.0.0.1',()=>{engine.start();wall?.listen().then(w=>{if(w.listening)console.log(`Wall video ingest ws://0.0.0.0:${w.port}/wall/in`)});remoteAccess.apply().then(()=>{if(remoteAccess.listening)console.log(`Other computers: http://0.0.0.0:${remoteAccess.port}${remoteAccess.config.code?' (code required)':''}`)}).catch(e=>engine.log('Remote access: '+e.message));console.log(`LIGHTS_READY http://127.0.0.1:${port} · preview only · data ${dataDir}`)});
 listenOSC(engine.show.settings.osc);
 // 10 Hz runtime stream. A settled look repeats the same payload, so unchanged frames are not re-sent: idle desks then parse and paint nothing.
 // The tick counter alone does not count as a change; it is read from the diagnostics dialog when something else moves.

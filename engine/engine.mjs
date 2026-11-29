@@ -70,8 +70,8 @@ function partKeys(show,cue){const c=partCache.get(cue);if(c?.groups===show.group
  const tracks=cue.tracks.map(tr=>({start:tr.start,end:tr.start+tr.duration,ids:new Set(trackFixtures(show,tr))})),v={look,tracks,fam};
  partCache.set(cue,{groups:show.groups,v});return v}
 export class Engine{
- constructor({dataDir,showsDir,output,clock=()=>performance.now()/1000,keepAwake=!output&&process.platform==='darwin'}={}){
-  this.awakeEnabled=keepAwake;this.awake=null;this.dir=dataDir;this.clock=clock;this.logs=[];this.output=output??new Output(m=>this.log(m));if('onSource' in this.output)this.output.onSource=address=>{if(this.show.settings.source!==address)this.update(n=>{n.settings.source=address})};this.show=defaults();const seed=new URL('../show-template.json',import.meta.url);if(fs.existsSync(seed)){this.show=migrate(JSON.parse(fs.readFileSync(seed,'utf8')));validateShow(this.show)}
+ constructor({dataDir,showsDir,output,peers=null,clock=()=>performance.now()/1000,keepAwake=!output&&process.platform==='darwin'}={}){
+  this.peers=peers;this.takenOver=null;this.awakeEnabled=keepAwake;this.awake=null;this.dir=dataDir;this.clock=clock;this.logs=[];this.output=output??new Output(m=>this.log(m));if('onSource' in this.output)this.output.onSource=address=>{if(this.show.settings.source!==address)this.update(n=>{n.settings.source=address})};this.show=defaults();const seed=new URL('../show-template.json',import.meta.url);if(fs.existsSync(seed)){this.show=migrate(JSON.parse(fs.readFileSync(seed,'utf8')));validateShow(this.show)}
   if(dataDir){fs.mkdirSync(dataDir,{recursive:true});const file=path.join(dataDir,'show.json');if(fs.existsSync(file)){const raw=JSON.parse(fs.readFileSync(file,'utf8')),added=!raw.pages;this.show=migrate(raw);validateShow(this.show);if(added)this.save()}else this.save();}
   this.layers=[];this.kills=new Map();this.killVersion=0;this.highlight=false;this.find=null;this.scene=null;this.flashes=new Map();this.bumps=new Map();this.tempo={bpm:null,source:null,taps:[],anchor:null};this.levels=new Map();this.faderOwned=new Set();this.mods=null;this.soundHolds=new Map();this.triggerHolds=new Map();this.agents=new Map();this.net={in:[],out:[],count:{in:0,out:0,rejected:0},listener:{listening:false},presets:{}};this.looks=new Map();this.presetBursts=new Map();this.presetAsks=new Map();this.sendHook=null;this.onNetworkChange=null;this.selection={ids:[],group:'backlights',revision:0};this.lampCommands=new Map();this.dmxTest=new Map();this.revision=1;this.playback=null;this.overrides={};this.fx=[];this.master=1;this.blackout=false;this.held=null;this.fading=null;this.transition=null;this.stack=null;this.release=null;this.programmed=null;this.raw=null;this.preview=null;this.previewFrames=null;this.blind=false;this.blindOverrides={};this.blindRelease=null;this.blindStates=null;this.fxPreview=null;this.requests=new Map();this.listeners=new Set();this.tickCount=0;this.dropped=0;this.lastTick=null;this.undo=[];this.undoShow=null;this.frames=render(this.show,null,0);onEffectError(m=>this.log(m));this.log('Engine ready in preview. Physical output is disarmed.');
   // Show safety (docs/SHOW-SAFETY.md): the lock survives a restart; an unclean live-state file becomes an offer to resume.
@@ -562,7 +562,7 @@ export class Engine{
   return `feedback · ${status}${row?' · '+row.target+' '+row.label:' · message not in the recent log'}`;
  }
  visualizerStatus(){const v=this.show.visualizer??{hiddenGroups:[],hiddenFixtures:[]},hidden=hiddenFixtureIds(this.show);return {hiddenGroups:v.hiddenGroups,hiddenFixtures:v.hiddenFixtures,hidden:[...hidden],drawn:this.show.fixtures.length-hidden.size,total:this.show.fixtures.length}}
- networkStatus(){const o=this.show.settings.osc??{bind:'loopback',allow:[]};return {listener:{...o,...this.net.listener},addresses:OSC_ADDRESSES.map(([address,args,does])=>({address,args,does})),triggers:this.show.triggers,targets:this.show.targets,zones:this.show.zones.map(z=>({...z,members:zoneFixtures(this.show,z).filter(id=>this.show.fixtures.find(f=>f.id===id)?.enabled)})),presets:this.net.presets,looks:Object.fromEntries(this.show.targets.map(t=>{const st=this.looks.get(t.id);return [t.id,{mode:t.look?.mode??'off',seq:st?.seq??0,settling:!!st?.settle,lastSentAgo:st?+(this.clock()-st.at).toFixed(2):null}]})),count:this.net.count,inbound:this.net.in,outbound:this.net.out}}
+ networkStatus(){const o=this.show.settings.osc??{},on=!!this.remote?.enabled;return {listener:{port:o.port??1461,...this.net.listener,bind:on?'lan':'loopback',otherComputers:on,code:!!this.remote?.config.code},addresses:OSC_ADDRESSES.map(([address,args,does])=>({address,args,does})),triggers:this.show.triggers,targets:this.show.targets,zones:this.show.zones.map(z=>({...z,members:zoneFixtures(this.show,z).filter(id=>this.show.fixtures.find(f=>f.id===id)?.enabled)})),presets:this.net.presets,looks:Object.fromEntries(this.show.targets.map(t=>{const st=this.looks.get(t.id);return [t.id,{mode:t.look?.mode??'off',seq:st?.seq??0,settling:!!st?.settle,lastSentAgo:st?+(this.clock()-st.at).toFixed(2):null}]})),count:this.net.count,inbound:this.net.in,outbound:this.net.out}}
  // Auto-follow: an entry marked follow:auto fires the next entry after its wait.
  follow(){
   const page=this.activePage();if(!page)return;
@@ -602,6 +602,7 @@ export class Engine{
  // Empty when all is well. Cheap enough for the 10 Hz stream: flags only, no scans of the show.
  health(){const out=[],o=this.output.status?.()??{};
   if(o.armed&&o.failing)out.push({id:'output',level:'error',message:`Art-Net is not getting out: ${o.lastError??'unknown error'}. Output stays armed and keeps retrying: check the lighting network adapter.`});
+  for(const m of this.peerHealth())out.push(m);
   if(this.engineError&&this.tickFails)out.push({id:'engine',level:'error',message:`Engine frames are failing since ${this.engineError.at}: ${this.engineError.message}. The rig holds its last look; Stop or release the newest cue.`});
   for(const r of this.running())for(const m of this.strobeIssues(r.cue,r.rate??1))out.push({id:'strobe',level:'warn',message:m});
   out.push(...(this.mods?.health()??[]));return out.sort((a,b)=>(a.level==='error'?0:1)-(b.level==='error'?0:1))}
@@ -754,24 +755,53 @@ export class Engine{
  // kept per computer in <data>/wall-video.json, and nothing here changes lighting or output.
  // Every command from another computer passes here first: what only a person at the desk may do is refused, live commands
  // while armed unless the operator allowed it, and each one goes in the audit log with its source address (reads and
- // high-rate live controls are tallied once a minute, like the desk's own). The key never reaches the engine.
+ // high-rate live controls are tallied once a minute, like the desk's own). The code never reaches the engine.
  remoteGate(name,args,def,{ip}){const r=this.remote;
   const why=remoteRefusal(name,{armed:this.output.armed,allowLive:!!r?.config.allowLive});
   if(why){r?.record(ip,name,{ok:false});this.log(`Remote ${ip} · ${name} refused`);throw Error(why)}
   if(name==='agent.hello'){if(typeof args.client==='string')args.client=`${args.client} · remote ${ip}`.slice(0,100);r?.record(ip,name,{client:args.client});return}
   r?.record(ip,name);if(!def.mutates||QUIET.has(name))this.tally('remote '+(def.mutates?name:'reads'),ip);else this.log(`Remote ${ip} · ${name}`)}
- // Remote access settings live on this computer (<data>/remote-access.json), not in the show. server.mjs attaches this.remote.
- async remoteCommand(name,args){const r=this.remote;
-  if(!r)return name==='remote.status'?{enabled:false,listening:false,note:'Remote access is not available in this engine (a test engine).'}:(()=>{throw Error('Remote access is not available in this engine')})();
-  if(name==='remote.status')return r.status();
-  const made=await r.configure(args,{locked:this.locked});return {ok:true,...made,...r.status(),...(made.key?{keyNote:'Copy this key now: it is shown only once. Use it as LIGHTS_KEY on the other computer.'}:{})}}
+ // Other computers settings live on this computer (<data>/remote-access.json), not in the show. server.mjs attaches this.remote.
+ async remoteCommand(name,args,remote=null){const r=this.remote;
+  if(!r)return name==='remote.status'?{enabled:false,listening:false,note:'Other computers are not available in this engine (a test engine).'}:(()=>{throw Error('Other computers are not available in this engine')})();
+  if(name==='remote.status')return r.status({showCode:!remote});
+  await r.configure(args,{locked:this.locked});return {ok:true,...r.status()}}
  wallCommand(name,args){const w=this.wall;
   if(!w)return name==='wall.video.status'?{listening:false,connected:false,feed:'off',note:'The wall video link is not running in this engine (LIGHTS_WALL_PORT=off, or a test engine).'}:(()=>{throw Error('The wall video link is not running in this engine')})();
   if(name==='wall.video.offset'){const before=w.manual;w.setManual(args.ms);if(w.manual!==before)this.log(`Wall video light offset ${w.manual>0?'+':''}${w.manual} ms`)}
   if(name==='wall.video.enable'){const before=w.enabled;w.setEnabled(args.enabled);if(w.enabled!==before)this.log(`Wall video ${w.enabled?'on':'off'}`)}
   if(name==='wall.video.probe'){w.setProbe(args);this.log(`Wall video sync probe ${w.probe.enabled?'on':'off'}`)}
   return w.status()}
- outputStatus(){const s=this.show.settings,o=this.output.status();return {armed:o.armed,sending:o.armed&&!o.failing,failing:!!o.failing,recovering:!!o.recovering,sendErrors:o.sendErrors??0,source:s.source,target:s.target,port:s.port??6454,mappings:copy(s.mappings),packets:o.packets,lastSent:o.lastSent,lastError:o.lastError,armedAt:o.armedAt??null,sourceFollowed:o.sourceFollowed??null,adapter:s.adapter??'auto',sourceAdapter:o.sourceAdapter??null,resolved:(()=>{const p=pickSource(s,o.interfaces??[]);return p?{name:p.name,address:p.address}:null})(),receiver:o.receiver,interfaces:o.interfaces,lastCheck:this.lastCheck??null,note:o.armed&&o.failing?'Armed, but packets are not getting out ('+(o.lastError??'unknown error')+'). Output stays armed and retries every second: check the lighting network cable and adapter.':o.armed?'Sending Art-Net. ArtDMX has no acknowledgment, so watch the rig.':'Output is disarmed: nothing is sent to the rig. Arm output (output.arm) to send Art-Net.'}}
+ // ── Other StageLights on the lighting network (engine/peers.mjs, docs/SHOW-SAFETY.md) ──
+ // The Art-Net universes this show sends: those of enabled, verified, patched fixtures (what encode() puts out).
+ artUniverses(){if(this.universesFor?.show===this.show)return this.universesFor.list;const m=this.show.settings.mappings,set=new Set();
+  for(const f of this.show.fixtures)if(f.enabled&&f.verified&&PROFILE_DEFS[f.profile]?.channels&&m[f.universe]!==undefined)set.add(m[f.universe]);
+  const list=[...set].sort((a,b)=>a-b);this.universesFor={show:this.show,list};return list}
+ peerState(){const s=this.show.settings;return {armed:!!this.output.armed,target:s.target,source:s.source,adapter:s.adapter,universes:this.artUniverses()}}
+ // Refuse to arm while another StageLight already sends the same universes to the same console, unless takeOver:true
+ // (only after the operator chose Take over): that one stops sending, keeping its last look, and this one arms.
+ async guardPeers(args={}){if(!this.peers?.listening)return;await this.peers.discover();const clash=this.peers.clashes(this.peerState());if(!clash.length)return;
+  const who=list=>list.map(p=>`${p.name} (${p.ip})`).join(', ');
+  if(!args.takeOver)throw blocked('conflict',`StageLight on ${who(clash)} is already sending Art-Net universe${clash[0].shared.length===1?'':'s'} ${[...new Set(clash.flatMap(p=>p.shared))].join(', ')} to ${this.show.settings.target}. Two senders make the rig flicker between both looks. Turn output off on that Mac, or take over here (it stops sending and the rig keeps its look until this Mac's first frame).`,{takeOver:true});
+  const r=await this.peers.takeOver(clash);
+  if(r.still.length)throw Error(`StageLight on ${who(r.still)} did not confirm it stopped sending. Nothing was armed: turn output off on that Mac, then arm here.`);
+  this.log(`Took over Art-Net output from StageLight on ${who(r.stopped)}`)}
+ // A Take over from another Mac: stop sending without a blackout (that Mac's frames follow at once). The look keeps
+ // running here on screen, so arming again (keepLook) takes the rig back. Lamp holds, DMX tests and fog flashes go, as on disarm.
+ async yieldOutput(by){if(!this.output.armed)return;this.lampCommands.clear();this.dmxTest.clear();this.fogFlash=null;this.output.close();this.keepAwake(false);
+  this.takenOver={name:by.name,ip:by.ip,at:new Date().toISOString()};this.log(`Output taken over by StageLight on ${by.name} (${by.ip}): this Mac stopped sending. Arm again here to take it back.`)}
+ // output.check plus a fifth step: is another StageLight already sending to this console (asked while the check runs).
+ async checkWithPeers(c){const look=this.peers?.listening;const [chk]=await Promise.all([this.output.check?this.output.check(c):checkConnection(c),look?this.peers.discover():null]);if(!look)return chk;
+  const clash=this.peers.clashes({...this.peerState(),target:c.target}),others=this.peers.list(),who=list=>list.map(p=>`${p.name} (${p.ip})`).join(', ');
+  const step={id:'peers',ok:!clash.length,label:clash.length?`StageLight on ${who(clash)} is armed and sending Art-Net universes ${[...new Set(clash.flatMap(p=>p.shared))].join(', ')} to ${c.target}. ${this.output.armed?'Both are sending: the rig flickers between both looks.':'Arming here is refused until it stops, or you choose Take over.'}`:others.length?`No other StageLight is sending to ${c.target} (also on this network: ${others.map(p=>`${p.name} (${p.ip}, ${p.armed?'sending to '+p.target:'output off'})`).join(', ')})`:`No other StageLight is sending to ${c.target}`};
+  return {...chk,ok:chk.ok&&step.ok,steps:[...chk.steps,step],peers:others.map(({at,...p})=>p)}}
+ peerStatus(){if(!this.peers)return {peers:null,conflict:[],takenOver:this.takenOver};const st=this.peers.status();return {peers:st,conflict:this.peers.clashes(this.peerState()).map(({at,...p})=>p),takenOver:this.takenOver}}
+ // For runtime.health: steady messages only (no times that change), so the stream settles.
+ peerHealth(){const out=[];if(this.output.armed&&this.peers?.listening){const clash=this.peers.clashes(this.peerState());
+   if(clash.length)out.push({id:'peers',level:'error',message:`StageLight on ${clash.map(p=>`${p.name} (${p.ip})`).join(', ')} is also sending Art-Net universes ${[...new Set(clash.flatMap(p=>p.shared))].join(', ')} to ${this.show.settings.target}: the rig flickers between both looks. Turn output off on one of them.`})}
+  if(!this.output.armed&&this.takenOver)out.push({id:'peers',level:'warn',message:`Output was taken over by StageLight on ${this.takenOver.name} (${this.takenOver.ip}): this Mac is not sending to the rig. Arm again to take it back.`});
+  return out}
+ outputStatus(){const s=this.show.settings,o=this.output.status();return {armed:o.armed,sending:o.armed&&!o.failing,failing:!!o.failing,recovering:!!o.recovering,sendErrors:o.sendErrors??0,source:s.source,target:s.target,port:s.port??6454,mappings:copy(s.mappings),packets:o.packets,lastSent:o.lastSent,lastError:o.lastError,armedAt:o.armedAt??null,sourceFollowed:o.sourceFollowed??null,adapter:s.adapter??'auto',sourceAdapter:o.sourceAdapter??null,resolved:(()=>{const p=pickSource(s,o.interfaces??[]);return p?{name:p.name,address:p.address}:null})(),receiver:o.receiver,interfaces:o.interfaces,lastCheck:this.lastCheck??null,...this.peerStatus(),note:o.armed&&o.failing?'Armed, but packets are not getting out ('+(o.lastError??'unknown error')+'). Output stays armed and retries every second: check the lighting network cable and adapter.':o.armed?'Sending Art-Net. ArtDMX has no acknowledgment, so watch the rig.':'Output is disarmed: nothing is sent to the rig. Arm output (output.arm) to send Art-Net.'}}
  fxSummary(fx){if(!fx)return fx;const {code,...params}=fx.params;return {id:fx.id,name:fx.name,preset:fx.preset,effect:fx.effect,layer:fx.layer,fixtures:fx.fixtures,params}}
  upsert(list,item){const i=list.findIndex(x=>x.id===item.id);if(i<0)list.push(copy(item));else list[i]=copy(item)}
  ensureIds(ids){for(const id of ids)if(!this.show.fixtures.some(f=>f.id===id))throw Error('Unknown fixture '+id)}
@@ -793,8 +823,8 @@ export class Engine{
   if(name==='agent.hello'){const known=this.agents.get(args.session);this.agents.set(args.session,{session:args.session,client:args.client,version:args.version??'',connectedAt:known?.connectedAt??this.clock(),lastSeen:this.clock()});if(!known)this.log(`Agent connected · ${args.client}${args.version?' '+args.version:''}`);return {ok:true}}
   if(name==='status')return this.status(args);if(name==='overview')return this.overview();if(name==='visualizer.status')return this.visualizerStatus();if(name==='patch.report')return this.patchReport();if(name==='network.status')return this.networkStatus();if(name==='look.report')return this.lookReport(args);
   if(name.startsWith('wall.'))return this.wallCommand(name,args);
-  if(name.startsWith('remote.'))return this.remoteCommand(name,args);
-  if(name==='output.status')return this.outputStatus();if(name==='output.check'){const c={...this.show.settings,...Object.fromEntries(Object.entries(args).filter(([,v])=>v))};if(!args.source||args.adapter){const pick=pickSource(c,this.output.status().interfaces??[]);if(pick)c.source=pick.address}this.lastCheck=await(this.output.check?this.output.check(c):checkConnection(c));this.log(`Connection check · ${c.target} · ${this.lastCheck.ok?'all good':this.lastCheck.steps.filter(x=>!x.ok).map(x=>x.id).join(', ')+' failed'}`);return this.lastCheck}
+  if(name.startsWith('remote.'))return this.remoteCommand(name,args,remote);
+  if(name==='output.status')return this.outputStatus();if(name==='output.check'){const c={...this.show.settings,...Object.fromEntries(Object.entries(args).filter(([,v])=>v))};if(!args.source||args.adapter){const pick=pickSource(c,this.output.status().interfaces??[]);if(pick)c.source=pick.address}this.lastCheck=await this.checkWithPeers(c);this.log(`Connection check · ${c.target} · ${this.lastCheck.ok?'all good':this.lastCheck.steps.filter(x=>!x.ok).map(x=>x.id).join(', ')+' failed'}`);return this.lastCheck}
   if(name==='target.presets'){const t=this.targetById(args.id);if(args.refresh)this.askPresets(t);return {target:t.id,requested:!!args.refresh,...(this.net.presets[t.id]??{at:null,presets:[]})}}
  if(name==='schema'){const all={version:1,commands:COMMANDS,profiles:PROFILE_DEFS,effects:EFFECTS,presets:this.allPresets(),code:CODE_DOC,icons:ICONS,media:BUILTIN_MEDIA};return args.only?{version:1,...Object.fromEntries(args.only.map(k=>[k,all[k]]))}:all}if(name==='effect.test')return this.effectTest(args);let created;
   if(this.output.armed&&['show.import','show.open','fixture.patch','output.configure','cue.seek','effect.preview'].includes(name)&&!(name==='output.configure'&&args.whileArmed))throw blocked('armed',name==='output.configure'?'Disarm physical output before changing the Art-Net addresses, or change them while armed (whileArmed:true).':'Disarm physical output before this operation.',name==='output.configure'?{whileArmed:true}:undefined);
@@ -869,10 +899,10 @@ export class Engine{
     this.versions.snapshot(this.show,'before-restore');this.resetLive();this.update(s=>{for(const k of Object.keys(s))delete s[k];Object.assign(s,next)});this.undoShow=null;this.log('Show restored from version '+args.id);break}
    // One action back to the same look: everything is restored first and output armed last, so the first packet out is the
    // whole look and there is no dark gap. Still needs the arm confirmation when it re-arms.
-   case 'resume.apply':{const r=this.resume;if(!r)throw Error('Nothing to resume');if(r.armed&&!this.output.armed&&args.confirmation!=='ENABLE_PHYSICAL_OUTPUT')throw Error('Resuming re-arms output: pass confirmation ENABLE_PHYSICAL_OUTPUT');this.resume=null;
+   case 'resume.apply':{const r=this.resume;if(!r)throw Error('Nothing to resume');if(r.armed&&!this.output.armed&&args.confirmation!=='ENABLE_PHYSICAL_OUTPUT')throw Error('Resuming re-arms output: pass confirmation ENABLE_PHYSICAL_OUTPUT');if(r.armed&&!this.output.armed)await this.guardPeers(args);this.resume=null;
     if(r.tempo)this.setTempo(r.tempo,'resume');if(typeof r.master==='number')this.master=r.master;
     const sc=r.scene&&this.show.scenes.find(s=>s.id===r.scene);if(sc)this.scene={id:sc.id,name:sc.name,rev:-1};this.held=null;this.fading=null;this.transition=null;this.release=null;
-    const back=this.restoreLive(r);if(r.armed&&!this.output.armed)await this.output.arm(this.show.settings);
+    const back=this.restoreLive(r);if(r.armed&&!this.output.armed){await this.output.arm(this.show.settings);this.takenOver=null}
     this.log(`Resumed after ${r.reason==='restart'?'a restart':'an unexpected restart'}`+(sc?' · scene '+sc.name:'')+` · ${back.cues} cue${back.cues===1?'':'s'}`+(back.missing.length?` · ${back.missing.length} no longer in the show`:''));created={cues:back.cues,missing:back.missing};break}
    case 'resume.dismiss':this.resume=null;this.live.write(this.liveSnapshot());break;
    case 'sound.inputs.set':this.update(s=>{const m=new Map(args.replace?[]:(s.audioInputs??[]).map(a=>[a.channel,a.name]));for(const a of args.inputs){const n=a.name.trim();if(n)m.set(a.channel,n);else m.delete(a.channel)}s.audioInputs=[...m].sort((a,b)=>a[0]-b[0]).map(([channel,name])=>({channel,name}))});break;
@@ -1028,7 +1058,9 @@ export class Engine{
     fade??=0;this.preview={cue:copy(cue),started:this.clock(),saved,page,entry,fade,from:fade>0?copy(this.raw??this.frames):null};break;}
    case 'preview.stop':this.preview=null;break;
    case 'fx.preview':{const next=this.resolveFx(args),old=this.fxPreview,same=old&&old.effect===next.effect&&old.fixtures.join()===next.fixtures.join();this.fxPreview={...next,id:'preview',started:same?old.started:this.clock()};break;}
-   case 'network.configure':{const cfg={bind:args.bind,port:args.port??this.show.settings.osc?.port??1461,allow:args.allow??this.show.settings.osc?.allow??[]};this.update(s=>{s.settings.osc=cfg});this.onNetworkChange?.(cfg);break;}
+   // bind is the Other computers switch (lan = on), kept here for older callers; the port is saved in the show settings.
+   case 'network.configure':{if(args.bind!==undefined&&this.remote)await this.remote.configure({enabled:args.bind==='lan'},{locked:this.locked});
+    const cfg={port:args.port??this.show.settings.osc?.port??1461};this.update(s=>{s.settings.osc=cfg});this.onNetworkChange?.(cfg);break;}
    case 'trigger.save':this.update(s=>this.upsert(s.triggers,args.trigger));break;
    case 'trigger.delete':this.update(s=>{s.triggers=s.triggers.filter(t=>t.id!==args.id)});break;
    case 'trigger.fire':{const t=this.show.triggers.find(t=>t.id===args.id);if(!t)throw Error('Unknown trigger');if(args.requestId&&this.requests.has(args.requestId))return {ok:true,duplicate:true,runtime:this.runtime()};
@@ -1137,10 +1169,10 @@ export class Engine{
    // keepLook sends the look as it is (cues, masters, manual changes): after a restart or a network fault the operator gets
    // the same look back in one action, with no stop-and-replay gap. Without it, arming with anything running is refused.
    case 'output.arm':if(!args.keepLook&&(this.playback||this.layers.length||Object.keys(this.overrides).length||this.fx.length||this.fading||this.transition||this.release))throw Error('Stop preview and clear overrides before arming, or arm with keepLook:true to send the running cues, masters and manual changes as they are (what the preview shows).');
-    await this.output.arm(this.show.settings);if(args.keepLook&&this.running().length)this.log(`Armed with the current look · ${this.running().map(r=>r.cue.name).join(', ')}`);break;
+    await this.guardPeers(args);await this.output.arm(this.show.settings);this.takenOver=null;if(args.keepLook&&this.running().length)this.log(`Armed with the current look · ${this.running().map(r=>r.cue.name).join(', ')}`);break;
    case 'output.disarm':await this.disarm();break;
   }
-  if(QUIET.has(name))this.tally(name,args.slot??(args.ids?.length===1?args.ids[0]:args.ids?args.ids.length+' fixtures':undefined));else this.log(`${name}${args.id?' · '+args.id:''}${args.slot?' · '+args.slot:''}${args.cue?.name?' · '+args.cue.name:''}${args.page?.name?' · '+args.page.name:''}`);this.safeTick();this.keepAwake(this.output.armed);this.live.schedule(()=>this.liveSnapshot());this.mods?.changed();return {ok:true,...(created?{created}:{}),...(lean?{}:{runtime:this.runtime()})};
+  if(QUIET.has(name))this.tally(name,args.slot??(args.ids?.length===1?args.ids[0]:args.ids?args.ids.length+' fixtures':undefined));else this.log(`${name}${args.id?' · '+args.id:''}${args.slot?' · '+args.slot:''}${args.cue?.name?' · '+args.cue.name:''}${args.page?.name?' · '+args.page.name:''}`);this.safeTick();this.keepAwake(this.output.armed);this.peers?.sync();this.live.schedule(()=>this.liveSnapshot());this.mods?.changed();return {ok:true,...(created?{created}:{}),...(lean?{}:{runtime:this.runtime()})};
  }
 // Modules (docs/MIDI-AND-SOUND.md) are imported only while one is on; when none is, nothing of them exists.
  async syncModules(){
@@ -1178,7 +1210,7 @@ export class Engine{
  // Pre-show check: one list of what to look at before doors. Sends no DMX.
  async showCheck({network=true}={}){
   const rows=[],add=(id,label,state,detail)=>rows.push({id,label,state,detail}),out=this.outputStatus(),rep=this.patchReport();
-  if(network){const c=await(this.output.check?this.output.check(this.show.settings):checkConnection(this.show.settings));this.lastCheck=c;add('network','Art-Net path to '+this.show.settings.target,c.ok?'pass':'fail',c.ok?'Source, subnet, ping and ArtPoll all answered':(c.steps.find(x=>!x.ok)?.label??'The check failed')+' Open Settings → Art-Net output for every step.')}
+  if(network){const c=await this.checkWithPeers(this.show.settings);this.lastCheck=c;add('network','Art-Net path to '+this.show.settings.target,c.ok?'pass':'fail',c.ok?'Source, subnet, ping and ArtPoll all answered':(c.steps.find(x=>!x.ok)?.label??'The check failed')+' Open Settings → Art-Net output for every step.')}
   add('output','Output',out.failing?'fail':out.armed?'pass':'warn',out.failing?`Armed, but sends are failing: ${out.lastError??'unknown error'}`:out.armed?'Armed and sending':'Off: arm it before the show');
   if(this.engineError&&this.tickFails)add('engine','Engine','fail',`Frames are failing (${this.engineError.count}×) since ${this.engineError.at}: ${this.engineError.message}`);
   const unrouted=rep.fixtures.filter(f=>f.state==='unrouted').length,unverified=rep.fixtures.filter(f=>f.enabled&&f.state==='unverified').length,enabled=rep.fixtures.filter(f=>f.enabled).length;
@@ -1217,5 +1249,5 @@ export class Engine{
  }
  start(){this.live.write(this.liveSnapshot());this.syncModules().catch(e=>this.log('Modules: '+e.message));this.autosaveTimer=setInterval(()=>this.autosaveTick(),5000);this.autosaveTimer.unref?.();this.cloud.start();this.timer=setInterval(()=>this.safeTick(),1000/30)}
  // Stopping the engine blacks out the rig first, unless show.playback.holdOnStop is false: by default the last packets stand (docs/SHOW-SAFETY.md).
- async close(){clearInterval(this.timer);clearInterval(this.autosaveTimer);this.cloud.close();this.flushTally();this.keepAwake(false);await this.assistant.close();this.live.close({...this.liveSnapshot(),...(this.show.playback.holdOnStop!==false&&this.output.armed?{held:true}:{})});await this.mods?.close();this.mods=null;if(this.show.playback.holdOnStop!==false&&this.output.armed){this.log('Engine stopped · output left at the last look (keep the last look on stop)');this.output.close()}else await this.disarm();const audit=this.audit;this.audit=null;await new Promise(r=>audit?audit.end(r):r())}
+ async close(){clearInterval(this.timer);clearInterval(this.autosaveTimer);this.peers?.close();this.cloud.close();this.flushTally();this.keepAwake(false);await this.assistant.close();this.live.close({...this.liveSnapshot(),...(this.show.playback.holdOnStop!==false&&this.output.armed?{held:true}:{})});await this.mods?.close();this.mods=null;if(this.show.playback.holdOnStop!==false&&this.output.armed){this.log('Engine stopped · output left at the last look (keep the last look on stop)');this.output.close()}else await this.disarm();const audit=this.audit;this.audit=null;await new Promise(r=>audit?audit.end(r):r())}
 }

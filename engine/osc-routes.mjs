@@ -4,7 +4,7 @@ import {zoneFixtures} from './model.mjs';
 // Pages and cues may be named by ID, by name (case-insensitive) or by 1-based number, as string or int.
 export const OSC_VERSION='0.3.0';
 export const OSC_ADDRESSES=[
- ['/stagelight/ping','[i:replyPort]','Reply /stagelight/hello s:StageLight s:version i:armed s:page s:cue i:catalogRevision'],
+ ['/stagelight/ping','[i:replyPort] [s:code]','Reply /stagelight/hello s:StageLight s:version i:armed s:page s:cue i:catalogRevision'],
  ['/stagelight/catalog','[i:replyPort]','Reply with every page, cue, named trigger and library cue (/stagelight/catalog/begin … /end), so another app can offer them in pickers'],
  ['/stagelight/go','[s:page] [s:requestId]','GO the next cue on a page (default: the running page)'],
  ['/stagelight/go/cue','s:page s|i:cue [s:requestId]','GO a specific cue of a page cue list; auto-follow continues from it'],

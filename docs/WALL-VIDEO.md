@@ -8,7 +8,7 @@ It changes nothing about lighting, output or the show: only what the visualizer 
 
 | Where | What |
 | --- | --- |
-| `ws://<this Mac>:1455/wall/in` (`LIGHTS_WALL_PORT`, default **1455**, `off` to disable), bound to `0.0.0.0` | Ingest: LiveStage connects here. One sender at a time, and a new sender replaces the old one. Loopback is always accepted. Other addresses are accepted only when StageLight listens on the show network with that address (or `*`) in its OSC allowlist (☰ → Network & triggers). Messages over 2 MB close the socket (1009). |
+| `ws://<this Mac>:1455/wall/in` (`LIGHTS_WALL_PORT`, default **1455**, `off` to disable), bound to `0.0.0.0` | Ingest: LiveStage connects here. One sender at a time, and a new sender replaces the old one. Loopback is always accepted. Other addresses are accepted while **Settings → Other computers** is on and the sender is on this Mac's local network; with a code set, the sender adds `?code=<code>` to the URL, or is already let in by an OSC `/stagelight/ping` carrying the code (which LiveStage sends). Messages over 2 MB close the socket (1009). |
 | `ws://127.0.0.1:<LIGHTS_PORT>/api/wall` | Relay to StageLight's own windows (main window and pop-out visualizer). It is on the main HTTP server, so it has the same host and origin checks and is never on the LAN. Frames are relayed **byte for byte**. |
 
 A dev desk sets its own port. The `stagelight-wall` launch config uses HTTP 1486, OSC 1487 and wall 1488.
