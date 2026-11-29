@@ -64,6 +64,30 @@
         "server.mjs"
       ],
       "port": 1486
+    },
+    {
+      "name": "fake-dropbox",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "scripts/fake-dropbox.mjs"
+      ],
+      "port": 1499
+    },
+    {
+      "name": "stagelight-cloud",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "LIGHTS_PORT=1477",
+        "LIGHTS_OSC_PORT=1478",
+        "LIGHTS_WALL_PORT=off",
+        "LIGHTS_DROPBOX_BASE=http://127.0.0.1:1499",
+        "LIGHTS_COMPUTER_NAME=Home Mac",
+        "LIGHTS_DATA_DIR=/private/tmp/claude-501/-Users-emmanuelcrown-Documents-Projects-stagelight--claude-worktrees-cloud-sync-d25646/e401cbbc-b8e1-42c8-bb0e-76da07610e43/scratchpad/clouddata",
+        "LIGHTS_SHOWS_DIR=/private/tmp/claude-501/-Users-emmanuelcrown-Documents-Projects-stagelight--claude-worktrees-cloud-sync-d25646/e401cbbc-b8e1-42c8-bb0e-76da07610e43/scratchpad/cloudshows",
+        "node",
+        "server.mjs"
+      ],
+      "port": 1477
     }
   ]
 }

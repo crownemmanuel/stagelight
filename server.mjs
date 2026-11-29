@@ -67,6 +67,8 @@ async function readBody(req){
 const pipeFile=(stream,res)=>{stream.on('error',()=>res.destroy());stream.pipe(res)};
 // The built-in assistant runs its commands through the same queue as the desk, one at a time (docs/ASSISTANT.md).
 engine.assistant.exec=(name,args)=>execute(name,args,{lean:true});
+// Dropbox sends the browser back to this server after sign-in (register this exact address in the Dropbox app).
+engine.cloud.redirect=process.env.LIGHTS_DROPBOX_REDIRECT??`http://localhost:${port}/api/cloud/callback`;
 const json=(res,status,body)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(body))};
 const origins=new Set([`http://127.0.0.1:${port}`,`http://localhost:${port}`]);
 const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.png':'image/png','.woff2':'font/woff2','.svg':'image/svg+xml','.json':'application/json','.txt':'text/plain','.jpg':'image/jpeg','.jpeg':'image/jpeg','.webp':'image/webp','.gif':'image/gif','.mp4':'video/mp4','.m4v':'video/mp4','.webm':'video/webm','.mov':'video/quicktime'};
@@ -91,7 +93,17 @@ const server=http.createServer(async(req,res)=>{
    if(req.headers['x-lights-token']!==token)return json(res,403,{error:'Missing session token'});
    const body=await readBody(req);let parsed;try{parsed=JSON.parse(body)}catch{return json(res,400,{error:'The request body is not valid JSON'})}
    const {command,args={}}=parsed??{};// assistant.* never waits in the command queue (a provider call can take seconds; the queue carries GOs).
-   return json(res,200,typeof command==='string'&&command.startsWith('assistant.')?await engine.command(command,args):await execute(command,args));
+   // cloud.* talks to Dropbox (seconds on a slow network) and keeps its own one-at-a-time queue (engine/cloud.mjs).
+   return json(res,200,typeof command==='string'&&(command.startsWith('assistant.')||command.startsWith('cloud.'))?await engine.command(command,args):await execute(command,args));
+  }
+  // Dropbox sign-in comes back here from the browser (docs/CLOUD-SYNC.md). No session token (it is a browser tab):
+  // the one-time state StageLight put in the sign-in link is checked instead.
+  if(req.method==='GET'&&url.pathname==='/api/cloud/callback'){
+   const page=(title,text)=>{res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(`<!doctype html><meta charset="utf-8"><title>StageLight · Dropbox</title><body style="font:16px -apple-system,system-ui,sans-serif;background:#0f141a;color:#e8edf2;display:grid;place-items:center;height:100vh;margin:0"><div style="max-width:440px;text-align:center"><h1 style="font-size:22px">${title}</h1><p style="color:#9aa8b6">${text}</p></div>`)};
+   const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+   if(url.searchParams.get('error'))return page('Dropbox sign-in was cancelled',esc(url.searchParams.get('error_description')??url.searchParams.get('error'))+'. Go back to StageLight and press Sign in to try again.');
+   try{const r=await engine.cloud.finishLogin(url.searchParams.get('code')??'',url.searchParams.get('state')??'');return page('Signed in to Dropbox',`${r.account?.name?'Signed in as '+esc(r.account.name)+'. ':''}You can close this tab and go back to StageLight.`)}
+   catch(e){return page('Dropbox sign-in did not finish',esc(e.message))}
   }
   if(req.method==='POST'&&url.pathname==='/api/choose-folder'){
    // The Finder's folder picker for Save / Open show. Outside the command queue: it waits on the operator, never on the engine.

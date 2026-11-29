@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sync shows with Dropbox</title><link rel="icon" type="image/png" href="/favicon.png"><style>*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#223047;font:17px/1.65 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif}main{max-width:980px;margin:auto;padding:54px 30px}h1{font-size:44px;line-height:1.1;letter-spacing:-1.8px}h2{font-size:25px;margin-top:42px}h3{font-size:19px}p{max-width:76ch}a{color:#2461a5}header small{color:#61728a}.lead{font-size:21px}.box{background:white;border:1px solid #d9e1ec;border-radius:14px;padding:22px;margin:20px 0}table{width:100%;border-collapse:collapse;background:white}th,td{text-align:left;padding:12px;border-bottom:1px solid #dce3ec}th{color:#51627a;font-size:14px}code{background:#e4ebf3;padding:3px 6px;border-radius:5px}li{margin:10px 0}.note{border-left:4px solid #d7a64b;padding:10px 18px;background:#fff9eb}@media print{body{background:white}main{padding:0}.box{break-inside:avoid}}</style><main>
+<header><small>StageLight guide</small><h1>Sync shows with Dropbox</h1></header>
+<p class="lead">Work on a show at home and pick it up at the venue (and back) without copying files. Each Mac signs in to your Dropbox once; after that, saving uploads and the desk tells you when the other computer saved something newer.</p>
+<div class="note"><strong>Safe by design.</strong> Nothing is ever brought in by itself, nothing newer is ever overwritten, and bringing changes in is refused while output is armed. Before any change from Dropbox, the old show is kept in Settings → Show versions. Each Mac keeps its own network settings.</div>
+<h2>1 · Make your Dropbox app key (once)</h2>
+<div class="box"><ol>
+<li>Open <a href="https://www.dropbox.com/developers/apps" target="_blank">dropbox.com/developers/apps</a> and press <strong>Create app</strong>.</li>
+<li>Choose <strong>Scoped access</strong>, then <strong>App folder</strong>, and give it a name (for example <em>StageLight Shows</em> plus your name; names must be unique).</li>
+<li>On the <strong>Permissions</strong> tab tick <code>files.metadata.read</code>, <code>files.content.read</code> and <code>files.content.write</code>, then press <strong>Submit</strong>.</li>
+<li>On the <strong>Settings</strong> tab, under <em>Redirect URIs</em>, add <code>http://localhost:1460/api/cloud/callback</code> and press Add.</li>
+<li>Copy the <strong>App key</strong> (not the App secret).</li>
+</ol></div>
+<h2>2 · Sign in on each Mac</h2>
+<div class="box"><ol>
+<li>In StageLight open ☰ → Settings → <strong>Dropbox sync</strong>, paste the app key and press <strong>Save key</strong>.</li>
+<li>Press <strong>Sign in with Dropbox</strong>. Your browser opens Dropbox: allow StageLight. The tab says <em>Signed in</em> and StageLight shows your name.</li>
+<li>Do the same on the other Mac with the same Dropbox account and the same app key.</li>
+</ol><p>If the browser does not come back by itself, open <em>The browser did not come back?</em>, press <strong>Open the code link</strong>, allow, and paste the code Dropbox shows.</p></div>
+<h2>3 · Every day</h2>
+<table><tr><th>You want to…</th><th>Do this</th></tr>
+<tr><td>Send today's work to Dropbox</td><td>Save (⌘S). With <em>Upload after every save</em> on, it goes up straight away. The pill by the show name says <strong>Synced</strong>.</td></tr>
+<tr><td>Open the show on the venue Mac the first time</td><td>Settings → Dropbox sync → <strong>Open a show from Dropbox…</strong></td></tr>
+<tr><td>Take the newer version the other Mac saved</td><td>When the bar <em>“A newer version … from Venue Mac”</em> appears, turn output off and press <strong>Sync</strong>.</td></tr>
+<tr><td>You both changed it</td><td>Press <strong>Merge</strong>. Different things are combined by themselves. If the same cue, group or setting was changed in both places, pick <em>This Mac</em> or the other computer for each one, then press <strong>Merge and upload</strong>.</td></tr>
+</table>
+<h2>Good to know</h2>
+<ul><li>Shows are synced by file name: save a show with a name first.</li><li>Uploads also work while output is armed; bringing changes in waits until output is off.</li><li>Your Art-Net and network settings are never uploaded and never replaced.</li><li>Sign out (Settings → Dropbox sync) removes this Mac's sign-in; the shows stay in Dropbox.</li></ul>
+</main>
