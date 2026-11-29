@@ -11,7 +11,7 @@ import {OSC_ADDRESSES} from './osc-routes.mjs';
 import {COMMANDS,SHOW_EDITS,validate,validateShow,validateWheelAttributes,validateEffectParams,groupDescendants,BEAM_VALUES,BEAM_PRESET} from './spec.mjs';
 import {CODE_DOC,CODE_LIMITS,checkCodeEffect,codeTiming,effectErrors,clearEffectErrors,onEffectError} from './code-effects.mjs';
 import {Versions,LiveState,writeAtomic} from './safety.mjs';
-import {ShowFiles,showHash} from './show-files.mjs';
+import {ShowFiles,showHash,SHOW_MAX_BYTES,showTooLarge} from './show-files.mjs';
 import {render,compose,applyOverrides,finish,blend,blendState,encode,layerEffect,trackFixtures,codeEffect,baseState} from './render.mjs';
 import {Output,validateNetwork,checkConnection,pickSource} from './output.mjs';
 import {Assistant} from './assistant.mjs';
@@ -874,6 +874,7 @@ export class Engine{
    }
    case 'show.import':{
     if(!args.show||typeof args.show!=='object')throw Error('Invalid show');
+    const bytes=Buffer.byteLength(JSON.stringify(args.show));if(bytes>SHOW_MAX_BYTES)throw showTooLarge(bytes);
     this.replaceShow(args.show,'before-import');this.files.track(null);break;
    }
    case 'show.save':{

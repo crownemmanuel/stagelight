@@ -4,7 +4,7 @@ Added 2026-10-29 at the operator's request: a Hog-style performance surface. Hol
 
 ## Masters
 
-Masters are square slots under the stage. Each holds one library cue and an action. Show the bank with the masters button (three bars) in the stage view tools. The list button shows the fixture buttons instead, and clicking the lit button hides the pane. That choice is a per-viewer convenience kept in browser storage. Library mode always shows the masters, so cues can be dragged onto them.
+Masters are square slots under the stage. Each holds one library cue and an action. The bank is the default pane under the stage (since 2026-11-28; a desk opened before then switches to it once). The masters button (three bars) in the stage view tools shows it. The list button shows the fixture buttons instead, and clicking the lit button hides the pane. That choice is a per-viewer convenience kept in browser storage. Library mode always shows the masters, so cues can be dragged onto them.
 
 - **Keys.** A new show has 18 blank masters. Masters 1–9 are on **A S D F G H J K L** and 10–18 have no key. The key sits bold in the slot's top-left corner.
   - Click the key, then press another key to change it. Esc cancels, and Delete or Backspace removes the key.

@@ -38,3 +38,7 @@ While a show file is open and has unsaved changes, it is written for you once ed
 - `lights_show_folder_set {path}` sets the folder (absolute or `~/…`; created if missing).
 - `lights_show_reveal {name?}` shows a file, else the open file, else the folder, in the Finder.
 - The folder picker behind **Change…** is `POST /api/choose-folder` on the server (it waits on the operator, so it runs outside the command queue). Agents set the folder by path instead.
+
+## Size limit
+
+The engine takes shows up to **30 MB**, by Import (`show.import`) or Open (`show.open`), and refuses larger ones with their size (`SHOW_MAX_BYTES` in `engine/show-files.mjs`). The desk checks the same limit before reading a file. Until 2026-11-28 the desk's Import refused files over 300 KB, which the venue show (over 1 MB) never passed.
