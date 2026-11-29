@@ -1067,3 +1067,5 @@ body{grid-template-columns:minmax(0,1fr)}
 
 /* Blind: GO previews instead of going live (go() in app.js). */
 .go-button.blind-go{background:#4b3a78;color:#efe8ff;box-shadow:none}
+
+.remote-key{margin:10px 0}.remote-key code{display:block;padding:8px 10px;border-radius:var(--r);background:var(--card2);border:1px solid var(--line);font-size:12px;word-break:break-all;user-select:all}

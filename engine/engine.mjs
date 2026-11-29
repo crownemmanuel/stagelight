@@ -15,6 +15,7 @@ import {ShowFiles,showHash,SHOW_MAX_BYTES,showTooLarge} from './show-files.mjs';
 import {render,compose,applyOverrides,finish,blend,blendState,encode,layerEffect,trackFixtures,codeEffect,baseState} from './render.mjs';
 import {Output,validateNetwork,checkConnection,pickSource} from './output.mjs';
 import {Assistant} from './assistant.mjs';
+import {remoteRefusal} from './remote.mjs';
 const copy=x=>structuredClone(x);
 // Show in Finder: select the file, or open the folder. Never waits on Finder.
 const reveal=(p,file)=>{if(process.platform!=='darwin')throw Error('Show in Finder works on macOS only: the file is at '+p);import('node:child_process').then(({spawn})=>spawn('open',file?['-R',p]:[p],{stdio:'ignore',detached:true}).unref())};
@@ -707,6 +708,19 @@ export class Engine{
  }
  // Wall video link (docs/WALL-VIDEO.md): server.mjs attaches the link as this.wall. Not show data: the switch and light offset are
  // kept per computer in <data>/wall-video.json, and nothing here changes lighting or output.
+ // Every command from another computer passes here first: what only a person at the desk may do is refused, live commands
+ // while armed unless the operator allowed it, and each one goes in the audit log with its source address (reads and
+ // high-rate live controls are tallied once a minute, like the desk's own). The key never reaches the engine.
+ remoteGate(name,args,def,{ip}){const r=this.remote;
+  const why=remoteRefusal(name,{armed:this.output.armed,allowLive:!!r?.config.allowLive});
+  if(why){r?.record(ip,name,{ok:false});this.log(`Remote ${ip} · ${name} refused`);throw Error(why)}
+  if(name==='agent.hello'){if(typeof args.client==='string')args.client=`${args.client} · remote ${ip}`.slice(0,100);r?.record(ip,name,{client:args.client});return}
+  r?.record(ip,name);if(!def.mutates||QUIET.has(name))this.tally('remote '+(def.mutates?name:'reads'),ip);else this.log(`Remote ${ip} · ${name}`)}
+ // Remote access settings live on this computer (<data>/remote-access.json), not in the show. server.mjs attaches this.remote.
+ async remoteCommand(name,args){const r=this.remote;
+  if(!r)return name==='remote.status'?{enabled:false,listening:false,note:'Remote access is not available in this engine (a test engine).'}:(()=>{throw Error('Remote access is not available in this engine')})();
+  if(name==='remote.status')return r.status();
+  const made=await r.configure(args,{locked:this.locked});return {ok:true,...made,...r.status(),...(made.key?{keyNote:'Copy this key now: it is shown only once. Use it as LIGHTS_KEY on the other computer.'}:{})}}
  wallCommand(name,args){const w=this.wall;
   if(!w)return name==='wall.video.status'?{listening:false,connected:false,feed:'off',note:'The wall video link is not running in this engine (LIGHTS_WALL_PORT=off, or a test engine).'}:(()=>{throw Error('The wall video link is not running in this engine')})();
   if(name==='wall.video.offset'){const before=w.manual;w.setManual(args.ms);if(w.manual!==before)this.log(`Wall video light offset ${w.manual>0?'+':''}${w.manual} ms`)}
@@ -721,8 +735,9 @@ export class Engine{
   // The scene survives a disarm (the rig still gets its blackout above): the preview shows it again and re-arming sends it.
   if(this.scene)this.held=null;this.log('Physical output stopped. Hog channel handback remains manual.')}
  // lean: skip building the full runtime in the reply (show-control triggers do not need it).
- async command(name,args={},{lean=false}={}){
-  if(!Object.hasOwn(COMMANDS,name))throw Error('Unknown command '+name);const def=COMMANDS[name];validate(def.schema,args);
+ // remote: {ip} for a command from another computer over remote access (docs/REMOTE-ACCESS.md, engine/remote.mjs).
+ async command(name,args={},{lean=false,remote=null}={}){
+  if(!Object.hasOwn(COMMANDS,name))throw Error('Unknown command '+name);const def=COMMANDS[name];if(remote)this.remoteGate(name,args,def,remote);validate(def.schema,args);
   // Sound trigger tuning (channel, band, sensitivity, hold, gap) is a live adjustment like a fader, so it stays open.
   const soundTuning=name==='masters.assign'&&Object.keys(args).every(k=>['slot','sound','clearSound'].includes(k));
   if(this.locked&&SHOW_EDITS.has(name)&&!soundTuning)throw Error('The performance lock is on: unlock it to change the show.');
@@ -733,6 +748,7 @@ export class Engine{
   if(name==='agent.hello'){const known=this.agents.get(args.session);this.agents.set(args.session,{session:args.session,client:args.client,version:args.version??'',connectedAt:known?.connectedAt??this.clock(),lastSeen:this.clock()});if(!known)this.log(`Agent connected · ${args.client}${args.version?' '+args.version:''}`);return {ok:true}}
   if(name==='status')return this.status(args);if(name==='overview')return this.overview();if(name==='visualizer.status')return this.visualizerStatus();if(name==='patch.report')return this.patchReport();if(name==='network.status')return this.networkStatus();if(name==='look.report')return this.lookReport(args);
   if(name.startsWith('wall.'))return this.wallCommand(name,args);
+  if(name.startsWith('remote.'))return this.remoteCommand(name,args);
   if(name==='output.status')return this.outputStatus();if(name==='output.check'){const c={...this.show.settings,...Object.fromEntries(Object.entries(args).filter(([,v])=>v))};if(!args.source||args.adapter){const pick=pickSource(c,this.output.status().interfaces??[]);if(pick)c.source=pick.address}this.lastCheck=await(this.output.check?this.output.check(c):checkConnection(c));this.log(`Connection check · ${c.target} · ${this.lastCheck.ok?'all good':this.lastCheck.steps.filter(x=>!x.ok).map(x=>x.id).join(', ')+' failed'}`);return this.lastCheck}
   if(name==='target.presets'){const t=this.targetById(args.id);if(args.refresh)this.askPresets(t);return {target:t.id,requested:!!args.refresh,...(this.net.presets[t.id]??{at:null,presets:[]})}}
  if(name==='schema'){const all={version:1,commands:COMMANDS,profiles:PROFILE_DEFS,effects:EFFECTS,presets:this.allPresets(),code:CODE_DOC,icons:ICONS,media:BUILTIN_MEDIA};return args.only?{version:1,...Object.fromEntries(args.only.map(k=>[k,all[k]]))}:all}if(name==='effect.test')return this.effectTest(args);let created;
