@@ -74,3 +74,22 @@ test('when the card changes IP, output follows the adapter on the console subnet
  // No adapter on the console subnet: arming still refuses.
  out.close();ifs=[{name:'en0',address:'172.16.20.2',netmask:'255.255.255.0',internal:false}];await assert.rejects(out.arm({source:'10.0.0.40',target:'10.0.0.1'}),/no adapter is on the subnet/);
 });
+test('addresses change while armed only with whileArmed: output moves to the new card and target and stays armed (2026-11-29)',async()=>{
+ const {net,logs}=rig();let ifs=[{name:'en11',address:'10.0.0.50',netmask:'255.255.255.0',internal:false}];const bound=[];
+ const socketFactory=()=>{const s=rig().out.socketFactory();const b=s.bind.bind(s);s.bind=(p,a,cb)=>{bound.push(a);b(p,a,cb)};return s};
+ const e=new Engine({output:new Output(m=>logs.push(m),{socketFactory,retryMs:5,listInterfaces:()=>ifs})});
+ await e.command('output.configure',{source:'10.0.0.50',target:'10.0.0.1',adapter:'auto',mappings:e.show.settings.mappings});
+ await e.output.arm(e.show.settings);assert.equal(bound.at(-1),'10.0.0.50');
+ // The venue network changed: the old address is gone, the card is now on 172.16.10.x and keeps failing to reopen.
+ ifs=[{name:'en11',address:'172.16.10.66',netmask:'255.255.255.0',internal:false}];e.output.socket.emit('error',Error('bind EADDRNOTAVAIL 10.0.0.50:6454'));await settle(20);
+ const next={source:'172.16.10.66',target:'172.16.10.203',adapter:'en11',mappings:e.show.settings.mappings};
+ await assert.rejects(e.command('output.configure',next),/Disarm/);assert.equal(e.show.settings.target,'10.0.0.1');
+ await e.command('output.configure',{...next,whileArmed:true});
+ assert.equal(e.output.armed,true);assert.equal(bound.at(-1),'172.16.10.66');assert.equal(e.output.config.target,'172.16.10.203');assert.equal(e.output.recovering,false);
+ assert.equal(e.show.settings.target,'172.16.10.203');assert.equal(e.show.settings.adapter,'en11');assert.equal(e.show.settings.whileArmed,undefined,'never saved');
+ // Only the destination changes: the socket is kept, no second bind.
+ const n=bound.length,sock=e.output.socket;await e.command('output.configure',{...next,target:'172.16.10.204',whileArmed:true});assert.equal(bound.length,n);assert.equal(e.output.socket,sock);assert.equal(e.output.config.target,'172.16.10.204');
+ // A card that does not exist leaves output and settings as they were.
+ await assert.rejects(e.command('output.configure',{...next,adapter:'en9',target:'192.168.50.1',source:'192.168.50.2',whileArmed:true}),/not present/);assert.equal(e.output.config.target,'172.16.10.204');assert.equal(e.show.settings.target,'172.16.10.204');
+ e.output.close();
+});

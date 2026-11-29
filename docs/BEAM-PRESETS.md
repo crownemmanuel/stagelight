@@ -16,3 +16,7 @@ Named beam looks, like Hog beam palettes, saved in the show as `show.beamPresets
 The operator observed on 2026-10-31 that **prism 1 (ch10) is a 5-facet** (narrow spread) and **prism 2 (ch12) is an 8-facet**. Both in together give the full spread. Chauvet's manual says 8- and 24-facet; the observation of the actual units wins. The profile records this as `prismNames` (5-face, 8-face, Both · wide), and the Beam tab uses those labels.
 
 Frost (ch14) is sent correctly, but it barely shows on these units, on the Hog too. The Hog "soft" look, read from its DMX Output for 301 (universe 4, 106–121), is **prism 1 = 255, prism 1 rotation = 63 (index), frost = 0, focus = 255**. StageLight sends the same, except prism rotation 0, which is a different fixed index angle. It is saved as the beam preset "Soft · 5-face" and in the Sunday Service scene.
+
+## Show-mode Look panel and Flowers — 2026-11-28
+
+In the Show-mode Look panel the Position section has two tabs, **Position | Beam** (operator request). Beam shows the beam preset pool and its save box (name + **Save for N**), the same as the Build view's Beam tab. The chosen tab is kept per viewer in browser storage. `beam.capture` and `beam.save` take `first:true` to put the preset at the top of the pool. **Flowers** (`r3-flowers`, R3 only) is the R3 look the operator had up on 2026-11-28: gobo 15, both prisms (full spread), no prism rotation, frost 0, focus 0.5. It is first in the pool.

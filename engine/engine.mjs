@@ -12,6 +12,10 @@ import {COMMANDS,SHOW_EDITS,validate,validateShow,validateWheelAttributes,valida
 import {CODE_DOC,CODE_LIMITS,checkCodeEffect,codeTiming,effectErrors,clearEffectErrors,onEffectError} from './code-effects.mjs';
 import {Versions,LiveState,writeAtomic} from './safety.mjs';
 import {ShowFiles,showHash,SHOW_MAX_BYTES,showTooLarge} from './show-files.mjs';
+// A refusal the operator can get past (2026-11-29): error.blocked = {code, override?} tells the desk which way out to offer
+// in one pop-up (turn output off, change it while on, unlock, save first, discard, arm) and then retry the command.
+// The server and MCP pass it on. code: armed | locked | unsaved | disarmed; override: args that do it anyway.
+export const blocked=(code,message,override)=>Object.assign(Error(message),{blocked:{code,...(override?{override}:{})}});
 import {render,compose,applyOverrides,finish,blend,blendState,encode,layerEffect,trackFixtures,codeEffect,baseState} from './render.mjs';
 import {Output,validateNetwork,checkConnection,pickSource} from './output.mjs';
 import {Assistant} from './assistant.mjs';
@@ -49,6 +53,15 @@ export const MEDIA_TYPES={'.png':'image','.jpg':'image','.jpeg':'image','.webp':
 // Which attributes a cue with only some parts plays on each fixture: what its look entries recorded in those parts, and
 // every attribute of those parts on the fixtures its tracks drive. Cached per cue object while the groups stay the same.
 const partCache=new WeakMap();
+// Mark (move in dark): how long a fixture must have been dark before it moves to the next marked entry's look.
+const MARK_DELAY=.5,trackCache=new WeakMap();
+// A fixture gone dark: intensity and fog both zero (fog is its own level, so every dark state must stop it too).
+const darkFrame=f=>f.fog?{...f,intensity:0,fog:0}:{...f,intensity:0};
+// Move a list item (by id) to the top, e.g. a beam preset saved with first:true.
+const toFront=(list,id)=>{const i=list.findIndex(x=>x.id===id);if(i>0)list.unshift(...list.splice(i,1))};
+// A GO into a marked entry: fixtures dark in the outgoing look take the new colour, position and beam at once and only
+// their intensity fades, so a wheel, gobo or pan never crossfades in view (blendState otherwise steps gobos at the midpoint).
+function blendMarked(from,to,k){const byId=new Map(from.map(s=>[s.id,s]));return to.map(s=>{const a=byId.get(s.id);return blendState(a&&a.intensity<=1e-4?{...s,intensity:a.intensity}:a,s,Math.max(0,Math.min(1,k)))})}
 function partKeys(show,cue){const c=partCache.get(cue);if(c?.groups===show.groups)return c.v;const fam=[...new Set(cue.only.flatMap(f=>ATTRIBUTE_FAMILIES[f]??[]))],famSet=new Set(fam),look=new Map();
  for(const e of cue.look??[]){const ks=Object.keys(e.values).filter(k=>famSet.has(k));if(e.values.color!==undefined&&e.values.colorWheel===undefined&&famSet.has('colorWheel'))ks.push('colorWheel','colorWheel2');if(ks.length)look.set(e.id,new Set([...(look.get(e.id)??[]),...ks]))}
  // Track fixtures take the cue's parts only while one of their tracks is running, so a wave leaves the waiting ones to the look.
@@ -58,7 +71,7 @@ export class Engine{
  constructor({dataDir,showsDir,output,clock=()=>performance.now()/1000,keepAwake=!output&&process.platform==='darwin'}={}){
   this.awakeEnabled=keepAwake;this.awake=null;this.dir=dataDir;this.clock=clock;this.logs=[];this.output=output??new Output(m=>this.log(m));if('onSource' in this.output)this.output.onSource=address=>{if(this.show.settings.source!==address)this.update(n=>{n.settings.source=address})};this.show=defaults();const seed=new URL('../show-template.json',import.meta.url);if(fs.existsSync(seed)){this.show=migrate(JSON.parse(fs.readFileSync(seed,'utf8')));validateShow(this.show)}
   if(dataDir){fs.mkdirSync(dataDir,{recursive:true});const file=path.join(dataDir,'show.json');if(fs.existsSync(file)){const raw=JSON.parse(fs.readFileSync(file,'utf8')),added=!raw.pages;this.show=migrate(raw);validateShow(this.show);if(added)this.save()}else this.save();}
-  this.layers=[];this.kills=new Map();this.killVersion=0;this.highlight=false;this.find=null;this.scene=null;this.flashes=new Map();this.bumps=new Map();this.tempo={bpm:null,source:null,taps:[],anchor:null};this.levels=new Map();this.faderOwned=new Set();this.mods=null;this.soundHolds=new Map();this.triggerHolds=new Map();this.agents=new Map();this.net={in:[],out:[],count:{in:0,out:0,rejected:0},listener:{listening:false},presets:{}};this.looks=new Map();this.presetBursts=new Map();this.presetAsks=new Map();this.sendHook=null;this.onNetworkChange=null;this.selection={ids:[],group:'backlights',revision:0};this.lampCommands=new Map();this.revision=1;this.playback=null;this.overrides={};this.fx=[];this.master=1;this.blackout=false;this.held=null;this.fading=null;this.transition=null;this.stack=null;this.release=null;this.programmed=null;this.raw=null;this.preview=null;this.previewFrames=null;this.blind=false;this.blindOverrides={};this.blindRelease=null;this.blindStates=null;this.fxPreview=null;this.requests=new Map();this.listeners=new Set();this.tickCount=0;this.dropped=0;this.lastTick=null;this.undo=[];this.undoShow=null;this.frames=render(this.show,null,0);onEffectError(m=>this.log(m));this.log('Engine ready in preview. Physical output is disarmed.');
+  this.layers=[];this.kills=new Map();this.killVersion=0;this.highlight=false;this.find=null;this.scene=null;this.flashes=new Map();this.bumps=new Map();this.tempo={bpm:null,source:null,taps:[],anchor:null};this.levels=new Map();this.faderOwned=new Set();this.mods=null;this.soundHolds=new Map();this.triggerHolds=new Map();this.agents=new Map();this.net={in:[],out:[],count:{in:0,out:0,rejected:0},listener:{listening:false},presets:{}};this.looks=new Map();this.presetBursts=new Map();this.presetAsks=new Map();this.sendHook=null;this.onNetworkChange=null;this.selection={ids:[],group:'backlights',revision:0};this.lampCommands=new Map();this.dmxTest=new Map();this.revision=1;this.playback=null;this.overrides={};this.fx=[];this.master=1;this.blackout=false;this.held=null;this.fading=null;this.transition=null;this.stack=null;this.release=null;this.programmed=null;this.raw=null;this.preview=null;this.previewFrames=null;this.blind=false;this.blindOverrides={};this.blindRelease=null;this.blindStates=null;this.fxPreview=null;this.requests=new Map();this.listeners=new Set();this.tickCount=0;this.dropped=0;this.lastTick=null;this.undo=[];this.undoShow=null;this.frames=render(this.show,null,0);onEffectError(m=>this.log(m));this.log('Engine ready in preview. Physical output is disarmed.');
   // Show safety (docs/SHOW-SAFETY.md): the lock survives a restart; an unclean live-state file becomes an offer to resume.
   this.versions=new Versions(dataDir,()=>this.clock());this.live=new LiveState(dataDir);
   // Show files: savedRevision is the revision last saved to or opened from the current file; any other revision is unsaved.
@@ -104,22 +117,22 @@ export class Engine{
   this.follow();
   this.layers=this.layers.filter(l=>{const c=l.cue,done=!c.loop&&!c.hold&&this.sourceTime(l,true)>=c.duration;if(done){this.log(`Cue complete underneath · ${c.name}`);this.mods?.changed()}return !done});
   let t=this.elapsed();let cue=this.playback?.cue;
-  if(cue&&t>=cue.duration){if(cue.loop)t%=cue.duration;else if(cue.hold)t=cue.duration-1e-6;else{if(!this.scene)this.held=copy(this.frames).map(f=>({...f,intensity:0}));else if(!this.layers.length)this.toFloor(this.sceneFade(),copy(this.raw??this.frames));this.log(`Cue complete · ${cue.name}`+(this.layers.length?'; the cue underneath takes over':this.scene?`; back to scene ${this.scene.name}`:'; intensity zero, final positions held.'));this.playback=this.layers.pop()??null;if(!this.playback)this.stack=null;cue=this.playback?.cue??null;this.mods?.changed();t=cue?this.sourceTime(this.playback):0}}
+  if(cue&&t>=cue.duration){if(cue.loop)t%=cue.duration;else if(cue.hold)t=cue.duration-1e-6;else{if(!this.scene)this.held=copy(this.frames).map(darkFrame);else if(!this.layers.length)this.toFloor(this.sceneFade(),copy(this.raw??this.frames));this.log(`Cue complete · ${cue.name}`+(this.layers.length?'; the cue underneath takes over':this.scene?`; back to scene ${this.scene.name}`:'; intensity zero, final positions held.'));this.playback=this.layers.pop()??null;if(!this.playback)this.stack=null;cue=this.playback?.cue??null;this.mods?.changed();t=cue?this.sourceTime(this.playback):0}}
   let base=cue?this.composite(this.playback,this.layers):this.held?copy(this.held):this.floor();
-  if(this.transition){const tr=this.transition,k=Math.min(1,(now-tr.start)/Math.max(.001,tr.duration));base=blend(tr.from.cue?this.composite(tr.from,tr.from.layers??[]):tr.from.frames,base,k);if(k>=1)this.transition=null}
+  if(this.transition){const tr=this.transition,k=Math.min(1,(now-tr.start)/Math.max(.001,tr.duration));const from=tr.from.cue?this.composite(tr.from,tr.from.layers??[]):tr.from.frames;base=tr.mark?blendMarked(from,base,k):blend(from,base,k);if(k>=1)this.transition=null}
   this.raw=base;let states=this.applyFx(applyOverrides(this.show,base,this.overrides),this.fx,now);
   // A release blends from captured frames to what is programmed now. Manual fades (fadeFrom) give a fixture its own clock in
   // r.own, so one fixture's change never restarts another's fade.
   if(this.release){const r=this.release,k=Math.min(1,(now-r.start)/Math.max(.001,r.duration)),own=r.own;let busy=k<1;
    states=states.map(s=>{const from=r.frames[s.id];if(!from)return s;const o=own?.[s.id],ko=o?Math.min(1,(now-o.start)/Math.max(.001,o.duration)):k;if(ko<1)busy=true;return blendState(from,s,ko)});if(!busy)this.release=null}
-  this.programmed=states;this.frames=finish(this.show,this.highlighted(states),this.master,this.blackout);
+  this.programmed=states;this.frames=finish(this.show,this.fogFlashed(this.highlighted(this.marked(states,now)),now),this.master,this.blackout);
   this.previewFrames=this.preview||this.blind||this.fxPreview?this.renderPreview(now):null;
-  if(this.fading){const factor=Math.max(0,1-(now-this.fading.start)/Math.max(.001,this.fading.duration));this.frames=this.fading.frames.map(f=>({...f,intensity:this.blackout?0:f.intensity*factor}));if(factor===0){this.held=copy(this.frames);this.fading=null}}
+  if(this.fading){const factor=Math.max(0,1-(now-this.fading.start)/Math.max(.001,this.fading.duration));this.frames=this.fading.frames.map(f=>({...f,intensity:this.blackout?0:f.intensity*factor,...(f.fog?{fog:this.blackout?0:f.fog*factor}:{})}));if(factor===0){this.held=copy(this.frames);this.fading=null}}
   // Parked fixtures (docs/PARK.md) hold their captured output over cues, programmer, Highlight and master; blackout still wins.
-  if(this.show.parked?.length){const pk=this.parkIndex();this.frames=this.frames.map(f=>{const p=pk.get(f.id);return p?{...p,id:f.id,intensity:this.blackout?0:p.intensity}:f})}
+  if(this.show.parked?.length){const pk=this.parkIndex();this.frames=this.frames.map(f=>{const p=pk.get(f.id);return p?{...p,id:f.id,intensity:this.blackout?0:p.intensity,...(p.fog?{fog:this.blackout?0:p.fog}:{})}:f})}
   // Kills (docs/KILL.md) come after park: killed fixtures show nothing, except what a held master flash or sound hit lights,
   // so a kill works like an "off" master that hits still punch through (the operator's Backlights off + Drums backlight).
-  const killed=this.killedIds();if(killed){const hit=this.flashIds();this.frames=this.frames.map(f=>f.intensity&&killed.has(f.id)&&!hit?.has(f.id)?{...f,intensity:0}:f)}
+  const killed=this.killedIds();if(killed){const hit=this.flashIds();this.frames=this.frames.map(f=>(f.intensity||f.fog)&&killed.has(f.id)&&!hit?.has(f.id)?darkFrame(f):f)}
   this.frames=this.limited(this.frames);
   // Packets are only built while they can be sent; the patch sheet encodes its own readback.
   const packets=this.output.armed?encode(this.show,this.frames,{physical:true}):new Map();
@@ -130,6 +143,8 @@ export class Engine{
    const control=PROFILE_DEFS[fixture.profile].lampControl;
    if(packet)packet[fixture.address+control.channel-2]=control[pulse.action];
   }
+  // DMX test values (dmx.test) go out last, over everything, only while armed.
+  for(const [id,chs] of this.dmxTest){const fixture=fixtureIndex(this.show).get(id),packet=fixture&&packets.get(this.show.settings.mappings[fixture.universe]);if(!packet)continue;for(const [ch,v] of Object.entries(chs)){const i=fixture.address+(+ch)-2;if(i>=0&&i<512)packet[i]=v}}
   this.lastPackets=packets;this.output.send(packets);
   this.watchLooks();
   for(const f of this.listeners)f();
@@ -245,7 +260,7 @@ export class Engine{
  }
  highlighted(states){
   if(!this.highlight||!this.selection.ids.length)return states;const ids=new Set(this.selection.ids);
-  return states.map(st=>{if(!ids.has(st.id))return st;const {colorWheel,colorWheel2,...rest}=st;return {...rest,intensity:1,color:[1,1,1],white:0,gobo:0,goboShake:0,prism:0,prismRotation:0,frost:0,opticalMode:'beam'}});
+  return states.map(st=>{if(!ids.has(st.id))return st;const {colorWheel,colorWheel2,...rest}=st;return {...rest,intensity:1,color:[1,1,1],white:0,gobo:0,goboShake:0,prism:0,prismRotation:0,frost:0,opticalMode:'beam',...(rest.fog!==undefined?{fog:0}:{})}});
  }
  // Scenes (docs/MASTERS-AND-SCENES.md): one saved look stays on underneath every cue. Fixtures no running cue uses show it,
  // and releasing or stopping the last cue fades back to it instead of to dark. Its states are composed once per show revision.
@@ -260,11 +275,11 @@ export class Engine{
  toFloor(fade,frames){this.held=null;this.fading=null;this.transition=fade>0?{start:this.clock(),duration:fade,from:{frames}}:null}
  dropScene(fade){
   if(!this.scene)return;const from=copy(this.raw??this.frames);this.log(`Scene released · ${this.scene.name}`);this.scene=null;
-  if(!this.playback)this.held=from.map(f=>({...f,intensity:0}));this.fading=null;this.transition=fade>0?{start:this.clock(),duration:fade,from:{frames:from}}:null;
+  if(!this.playback)this.held=from.map(darkFrame);this.fading=null;this.transition=fade>0?{start:this.clock(),duration:fade,from:{frames:from}}:null;
  }
  releaseCue(r,fade=1.5,quiet=false){
   if(fade>0)this.transition={start:this.clock(),duration:fade,from:this.playback?{...this.playback,layers:[...this.layers]}:{frames:copy(this.raw??this.frames)}};
-  if(r===this.playback){this.playback=this.layers.pop()??null;if(!this.playback){if(!this.scene)this.held=copy(this.raw??this.frames).map(f=>({...f,intensity:0}));if(fade>0)this.transition.from={frames:copy(this.raw??this.frames)}}}
+  if(r===this.playback){this.playback=this.layers.pop()??null;if(!this.playback){if(!this.scene)this.held=copy(this.raw??this.frames).map(darkFrame);if(fade>0)this.transition.from={frames:copy(this.raw??this.frames)}}}
   else this.layers=this.layers.filter(l=>l!==r);
   for(const [slot,cue] of this.flashes)if(cue===r.cue.id)this.flashes.delete(slot);
   if(quiet)return this.tally('flash let go',r.cue.name);
@@ -343,6 +358,32 @@ export class Engine{
   const now=this.sourceTime(run);
   for(const tr of run.cue.tracks)if(tr.effect==='step'||tr.effect==='code'){const p=tr.params,t=now-tr.start;p.stepFade=p.step===undefined?.15:Math.min(.3,Math.max(.03,.4*(t-(p.stepAt??t))));p.step=(p.step??-1)+1;p.stepAt=t}
  }
+ // Mark (Hog "move in dark", docs/CUE-PLAYBACK.md): while a cue list runs, fixtures its next entry uses that have been dark for
+ // MARK_DELAY seconds already show that entry's colour, position and beam, so they come up ready instead of changing in view.
+ // Never moved: fixtures a running track or programmer effect drives (a chase's off steps are not dark), programmer
+ // overrides and Highlighted fixtures. this.programmed stays unmarked, so recording and release fades never see it.
+ markNext(){const page=this.activePage();if(!page||!this.playback)return null;const i=this.stackIndex(page),entry=page.cues[i+1];if(!entry?.mark)return null;const cue=this.show.cues.find(c=>c.id===entry.cue);return cue?{page,entry,cue}:null}
+ marked(states,now){
+  const m=this.markNext();if(!m){this.markCache=null;this.markCount=0;return states}
+  const key=m.page.id+':'+m.entry.id+':'+this.revision;
+  if(this.markCache?.key!==key){const c=m.cue,fam=c.only?[...new Set(c.only.filter(f=>f!=='intensity').flatMap(f=>ATTRIBUTE_FAMILIES[f]))]:null,next=new Map(compose(this.show,c,0).map(st=>[st.id,st]));
+   this.markCache={key,next,fam,ids:[...this.controls(c)].filter(id=>next.has(id)),dark:this.markCache?.dark??new Map()}}
+  const {next,fam,ids,dark}=this.markCache,driven=this.trackDriven(),hl=this.highlight?new Set(this.selection.ids):null;let index=null,out=states,n=0;
+  for(const id of ids){
+   if(!index)index=new Map(states.map((st,i)=>[st.id,i]));const i=index.get(id),st=states[i];
+   if(i===undefined||st.intensity>1e-4||driven.has(id)||this.overrides[id]||hl?.has(id)){dark.delete(id);continue}
+   let since=dark.get(id);if(since===undefined){dark.set(id,now);since=now}if(now-since<MARK_DELAY)continue;
+   const to=next.get(id);let v;if(fam){v={...st};for(const k of fam)if(to[k]===undefined)delete v[k];else v[k]=to[k]}else v={...to,id,intensity:st.intensity};
+   if(out===states)out=[...states];out[i]=v;n++}
+  for(const id of dark.keys())if(!next.has(id))dark.delete(id);
+  this.markCount=n;return out;
+ }
+ // Flash fog (fog.flash): full fog on chosen foggers, live only, never recorded; master, blackout and kills still stop it, and
+ // it turns itself off after its time (default 30 s) so a forgotten flash never keeps fogging.
+ fogFlashed(states,now){const fl=this.fogFlash;if(!fl)return states;if(now>=fl.until){this.fogFlash=null;this.log('Flash fog off (time up)');return states}return states.map(s=>fl.ids.has(s.id)?{...s,fog:1}:s)}
+ // Fixtures some running cue's tracks or a programmer effect drive (cached per cue object, so cue.save's retake refreshes it).
+ trackDriven(){const ids=new Set();for(const r of this.running()){let t=trackCache.get(r.cue);if(t?.groups!==this.show.groups){t={groups:this.show.groups,ids:new Set(r.cue.tracks.flatMap(tr=>trackFixtures(this.show,tr)))};trackCache.set(r.cue,t)}for(const id of t.ids)ids.add(id)}
+  for(const x of this.fx)for(const id of x.fixtures)ids.add(id);return ids}
  // Start a cue, crossfading from whatever is showing. Outgoing cues keep running during the fade. A flash (keep) is
  // temporary, so it never retires the cues it covers: letting go shows them again.
  startCue(cue,{fade=0,keep=false}={}){
@@ -383,7 +424,7 @@ export class Engine{
  stackIndex(page){const i=page.cues.findIndex(e=>e.id===this.stack.entry);return i>=0?i:this.stack.index}
  goEntry(page,index,fade){
   const entry=page.cues[index],cue=this.show.cues.find(c=>c.id===entry.cue);if(!cue)throw Error('Unknown cue '+entry.cue);
-  this.startCue(cue,{fade:fade??entry.fade});this.playback.page=page.id;this.playback.entry=entry.id;this.stack={page:page.id,entry:entry.id,index};
+  this.startCue(cue,{fade:fade??entry.fade});if(entry.mark&&this.transition)this.transition.mark=true;this.playback.page=page.id;this.playback.entry=entry.id;this.stack={page:page.id,entry:entry.id,index};
   this.fireSends(page,entry,index,cue,fade??entry.fade);this.live.schedule(()=>this.liveSnapshot());
  }
  // Every GO (UI, MCP, OSC, auto-follow) tells announce targets and runs the entry's sends. Never blocks: the server's sendHook is async.
@@ -533,7 +574,7 @@ export class Engine{
  stackStatus(){
   const page=this.activePage();if(!page)return null;const i=this.stackIndex(page),entry=page.cues[i],next=page.cues[i+1];
   const wait=entry&&this.playback?entry.wait??this.playback.cue.duration:null;
-  return {page:page.id,pageName:page.name,entry:entry?.id??null,index:i,count:page.cues.length,next:next?{entry:next.id,cue:next.cue}:null,follow:entry?.follow==='auto'&&next&&wait!==null?{wait,remaining:Math.max(0,wait-this.elapsed())}:null};
+  return {page:page.id,pageName:page.name,entry:entry?.id??null,index:i,count:page.cues.length,next:next?{entry:next.id,cue:next.cue,...(next.mark?{mark:true,marked:this.markCount??0}:{})}:null,follow:entry?.follow==='auto'&&next&&wait!==null?{wait,remaining:Math.max(0,wait-this.elapsed())}:null};
  }
  addMedia(file,name,{move=false}={}){
   if(!this.dir)throw Error('Media needs a data folder');
@@ -547,7 +588,7 @@ export class Engine{
  }
  // Agents count as connected while their MCP server keeps saying hello (every 10 s).
  connectedAgents(){const now=this.clock();for(const [k,a] of this.agents)if(now-a.lastSeen>30)this.agents.delete(k);return [...this.agents.values()].map(a=>({client:a.client,version:a.version,connectedFor:Math.round(now-a.connectedAt)}))}
- runtime(){return {agents:this.connectedAgents(),assistant:this.assistant.live(),showFile:this.showFileStatus(),selection:copy(this.selection),lampCommands:Object.fromEntries([...this.lampCommands].map(([id,p])=>[id,{action:p.action,remaining:Math.max(0,p.until-this.clock())}])),revision:this.revision,running:this.runningStatus(),highlight:this.highlight,find:this.findStatus(),parked:(this.show.parked??[]).map(p=>p.id),kills:this.killStatus(),tempo:this.tempoStatus(),programmerUndo:{available:this.undo.filter(u=>u.blind===this.blind).length},showUndo:this.undoShow?.revision===this.revision?{label:this.undoShow.label}:null,effectErrors:effectErrors(),engineError:this.engineError&&Date.now()-Date.parse(this.engineError.at)<30000?this.engineError:null,locked:this.locked,resume:this.resumeStatus(),health:this.health(),...(this.desk?{desk:this.desk}:{}),...(this.mods?.live()??{}),scene:this.scene?{id:this.scene.id,name:this.scene.name}:null,masters:this.mastersStatus(),playback:this.playback?{id:this.playback.cue.id,name:this.playback.cue.name,duration:this.playback.cue.duration,loop:this.playback.cue.loop,hold:!!this.playback.cue.hold,paused:this.playback.paused,elapsed:Math.min(this.elapsed()% (this.playback.cue.loop?this.playback.cue.duration:Infinity),this.playback.cue.duration)}:null,stack:this.stackStatus(),net:{in:this.net.count.in,out:this.net.count.out,rejected:this.net.count.rejected,listening:!!this.net.listener.listening,last:this.net.in[0]?.address??null},preview:this.previewStatus(),fx:this.fx.map(x=>this.fxSummary(x)),fxPreview:this.fxSummary(this.fxPreview),blind:{enabled:this.blind,fixtures:Object.keys(this.blindOverrides),overrides:this.blindOverrides,release:this.blindRelease?{fixtures:Object.keys(this.blindRelease.frames),progress:Math.min(1,(this.clock()-this.blindRelease.start)/Math.max(.001,this.blindRelease.duration))}:null},previewFrames:this.previewFrames,transition:this.transition?{from:this.transition.from.cue?.id??null,duration:this.transition.duration,progress:Math.min(1,(this.clock()-this.transition.start)/Math.max(.001,this.transition.duration))}:null,release:this.release?{fixtures:Object.keys(this.release.frames),progress:Math.min(1,(this.clock()-this.release.start)/Math.max(.001,this.release.duration))}:null,master:this.master,blackout:this.blackout,overrides:this.overrides,frames:this.frames,output:this.output.status(),tickCount:this.tickCount,at:this.tickAt??null,...(this.wallSource?{wall:this.wallSource}:{}),slowFrames:this.dropped,logs:this.logs.slice(-15)}}
+ runtime(){return {agents:this.connectedAgents(),assistant:this.assistant.live(),showFile:this.showFileStatus(),selection:copy(this.selection),...(this.dmxTest.size?{dmxTest:Object.fromEntries(this.dmxTest)}:{}),...(this.fogFlash?{fogFlash:{ids:[...this.fogFlash.ids],seconds:this.fogFlash.seconds}}:{}),lampCommands:Object.fromEntries([...this.lampCommands].map(([id,p])=>[id,p.held?{action:p.action,held:true}:{action:p.action,remaining:Math.max(0,p.until-this.clock())}])),revision:this.revision,running:this.runningStatus(),highlight:this.highlight,find:this.findStatus(),parked:(this.show.parked??[]).map(p=>p.id),kills:this.killStatus(),tempo:this.tempoStatus(),programmerUndo:{available:this.undo.filter(u=>u.blind===this.blind).length},showUndo:this.undoShow?.revision===this.revision?{label:this.undoShow.label}:null,effectErrors:effectErrors(),engineError:this.engineError&&Date.now()-Date.parse(this.engineError.at)<30000?this.engineError:null,locked:this.locked,resume:this.resumeStatus(),health:this.health(),...(this.desk?{desk:this.desk}:{}),...(this.mods?.live()??{}),scene:this.scene?{id:this.scene.id,name:this.scene.name}:null,masters:this.mastersStatus(),playback:this.playback?{id:this.playback.cue.id,name:this.playback.cue.name,duration:this.playback.cue.duration,loop:this.playback.cue.loop,hold:!!this.playback.cue.hold,paused:this.playback.paused,elapsed:Math.min(this.elapsed()% (this.playback.cue.loop?this.playback.cue.duration:Infinity),this.playback.cue.duration)}:null,stack:this.stackStatus(),net:{in:this.net.count.in,out:this.net.count.out,rejected:this.net.count.rejected,listening:!!this.net.listener.listening,last:this.net.in[0]?.address??null},preview:this.previewStatus(),fx:this.fx.map(x=>this.fxSummary(x)),fxPreview:this.fxSummary(this.fxPreview),blind:{enabled:this.blind,fixtures:Object.keys(this.blindOverrides),overrides:this.blindOverrides,release:this.blindRelease?{fixtures:Object.keys(this.blindRelease.frames),progress:Math.min(1,(this.clock()-this.blindRelease.start)/Math.max(.001,this.blindRelease.duration))}:null},previewFrames:this.previewFrames,transition:this.transition?{from:this.transition.from.cue?.id??null,duration:this.transition.duration,progress:Math.min(1,(this.clock()-this.transition.start)/Math.max(.001,this.transition.duration))}:null,release:this.release?{fixtures:Object.keys(this.release.frames),progress:Math.min(1,(this.clock()-this.release.start)/Math.max(.001,this.release.duration))}:null,master:this.master,blackout:this.blackout,overrides:this.overrides,frames:this.frames,output:this.output.status(),tickCount:this.tickCount,at:this.tickAt??null,...(this.wallSource?{wall:this.wallSource}:{}),slowFrames:this.dropped,logs:this.logs.slice(-15)}}
  // Strobe flashes are drawn by the 30 Hz tick: a flash or a gap shorter than two frames lands unevenly and looks blurred
  // (2026-11-01). Keep at most 5 Hz at 50% duty. Faster settings are flagged in the pre-show check and runtime.health,
  // never changed; rate includes the live tempo and the cue's own speed.
@@ -577,7 +618,7 @@ export class Engine{
    live:{output:{armed:out.armed,failing:!!out.failing,target:s.settings.target},locked:this.locked,blackout:this.blackout,master:this.master,tempo:this.tempo.bpm,lit,scene:r.scene,running:r.running,stack:r.stack&&{page:r.stack.page,entry:r.stack.entry,index:r.stack.index,next:r.stack.next},selection:{group:this.selection.group,ids:this.selection.ids.length>40?`${this.selection.ids.length} fixtures`:this.selection.ids},programmer:{fixtures:Object.keys(this.overrides),effects:this.fx.map(x=>({id:x.id,name:x.name,effect:x.effect,layer:x.layer,fixtures:x.fixtures.length}))},blind:this.blind,highlight:this.highlight,parked:r.parked,kills:r.kills,effectErrors:r.effectErrors,engineError:r.engineError},
    fixtures:{total:s.fixtures.length,enabled:s.fixtures.filter(f=>f.enabled).length,unverified:s.fixtures.filter(f=>f.enabled&&!f.verified).map(f=>f.id),types:[...profiles.values()]},
    groups:s.groups.map(g=>({id:g.id,name:g.name,...(g.children?.length?{children:g.children,count:g.fixtures.length}:g.fixtures.length>16?{count:g.fixtures.length,first:g.fixtures[0],last:g.fixtures.at(-1)}:{fixtures:g.fixtures}),types:[...new Set(g.fixtures.map(id=>index.get(id)?.profile))]})),
-   cues:s.cues.map(cue),pages:s.pages.map(p=>({id:p.id,name:p.name,cues:p.cues.map(e=>({entry:e.id,cue:e.cue,...(e.label?{label:e.label}:{}),fade:e.fade,...(e.follow==='auto'?{follow:'auto',...(e.wait!==undefined?{wait:e.wait}:{})}:{})}))})),
+   cues:s.cues.map(cue),pages:s.pages.map(p=>({id:p.id,name:p.name,cues:p.cues.map(e=>({entry:e.id,cue:e.cue,...(e.label?{label:e.label}:{}),fade:e.fade,...(e.mark?{mark:true}:{}),...(e.follow==='auto'?{follow:'auto',...(e.wait!==undefined?{wait:e.wait}:{})}:{})}))})),
    scenes:s.scenes.map(x=>({id:x.id,name:x.name,fixtures:x.look.length})),
    masters:s.masters.slots.map((m,i)=>({slot:m.id,number:i+1,m})).filter(x=>x.m.cue).map(({slot,number,m})=>({slot,number,...(m.key?{key:m.key}:{}),cue:m.cue,action:m.action,...(m.label?{label:m.label}:{}),...(m.priority?{priority:true}:{}),...(m.sound?{sound:{mode:m.sound.mode??'hit',on:m.sound.enabled!==false}}:{}),...(this.levels.has(m.id)?{level:this.levels.get(m.id)}:{})})),
    effects:{builtIn:Object.keys(EFFECT_PRESETS),custom:s.presets.map(p=>({id:p.id,name:p.name,effect:p.effect,layer:p.layer??EFFECTS[p.effect].layer,...(p.effect==='code'?{args:p.params.args??{}}:{})}))},
@@ -596,7 +637,7 @@ export class Engine{
    effects:Object.fromEntries(Object.entries(EFFECTS).map(([k,v])=>[k,{name:v.name,layer:v.layer??null,description:v.description}])),
    presets:Object.entries(this.allPresets()).map(([id,p])=>({id,name:p.name,effect:p.effect,category:p.category,custom:p.custom})),
    cues:s.cues.map(c=>({id:c.id,name:c.name,duration:c.duration,loop:c.loop,...(c.hold?{hold:true}:{}),...(c.bpm?{bpm:c.bpm}:{}),tracks:c.tracks.length,effects:[...new Set(c.tracks.map(t=>t.effect))],groups:[...new Set(c.tracks.map(t=>t.group).filter(Boolean))],look:c.look?.length??0})),
-   pages:s.pages.map(p=>({id:p.id,name:p.name,cues:p.cues.map(e=>({id:e.id,cue:e.cue,...(e.label?{label:e.label}:{}),fade:e.fade,follow:e.follow}))})),
+   pages:s.pages.map(p=>({id:p.id,name:p.name,cues:p.cues.map(e=>({id:e.id,cue:e.cue,...(e.label?{label:e.label}:{}),fade:e.fade,follow:e.follow,...(e.mark?{mark:true}:{})}))})),
    scenes:(s.scenes??[]).map(x=>({id:x.id,name:x.name,fixtures:x.look.length})),
    masters:{assigned:(s.masters?.slots??[]).map((m,i)=>({n:i+1,id:m.id,key:m.key??null,cue:m.cue??null,action:m.action,label:m.label??null})).filter(m=>m.cue),slots:s.masters?.slots?.length??0},
    live:{armed:!!this.output.armed,master:this.master,blackout:this.blackout,blind:!!this.blind,highlight:this.highlight,locked:this.locked,scene:this.scene?{id:this.scene.id,name:this.scene.name}:null,running:this.runningStatus(),fx:this.fx.map(f=>this.fxSummary(f)),selection:{group:this.selection.group,count:this.selection.ids.length},tempo:this.tempo.bpm,lit:this.frames.filter(f=>f.intensity>.01).length}};
@@ -606,7 +647,7 @@ export class Engine{
   switch(name){
    case 'assistant.status':return a.status();
    case 'assistant.configure':{
-    if(args.instructions!==undefined){if(this.locked)throw Error('The performance lock is on: unlock it to change the show.');this.update(s=>{s.settings.assistant={...s.settings.assistant,instructions:args.instructions}})}
+    if(args.instructions!==undefined){if(this.locked)throw blocked('locked','The performance lock is on: unlock it to change the show.');this.update(s=>{s.settings.assistant={...s.settings.assistant,instructions:args.instructions}})}
     return a.configure(args);}
    case 'assistant.models':return a.models(args.provider);
    case 'assistant.send':return a.send(args.message);
@@ -717,7 +758,7 @@ export class Engine{
  fxSummary(fx){if(!fx)return fx;const {code,...params}=fx.params;return {id:fx.id,name:fx.name,preset:fx.preset,effect:fx.effect,layer:fx.layer,fixtures:fx.fixtures,params}}
  upsert(list,item){const i=list.findIndex(x=>x.id===item.id);if(i<0)list.push(copy(item));else list[i]=copy(item)}
  ensureIds(ids){for(const id of ids)if(!this.show.fixtures.some(f=>f.id===id))throw Error('Unknown fixture '+id)}
- async disarm(){this.lampCommands.clear();this.flashes.clear();this.bumps.clear();const dark=copy(this.frames).map(f=>({...f,intensity:0}));this.playback=null;this.layers=[];this.overrides={};this.fx=[];this.fading=null;this.transition=null;this.release=null;this.stack=null;this.held=copy(dark);this.frames=copy(dark);if(this.output.armed){for(let i=0;i<5;i++){this.output.send(encode(this.show,dark,{physical:true}));await new Promise(r=>setTimeout(r,34))}this.output.close();}this.playback=null;this.overrides={};this.fx=[];this.fading=null;this.held=copy(this.frames).map(f=>({...f,intensity:0}));this.frames=copy(this.held);
+ async disarm(){this.lampCommands.clear();this.dmxTest.clear();this.flashes.clear();this.bumps.clear();const dark=copy(this.frames).map(darkFrame);this.fogFlash=null;this.playback=null;this.layers=[];this.overrides={};this.fx=[];this.fading=null;this.transition=null;this.release=null;this.stack=null;this.held=copy(dark);this.frames=copy(dark);if(this.output.armed){for(let i=0;i<5;i++){this.output.send(encode(this.show,dark,{physical:true}));await new Promise(r=>setTimeout(r,34))}this.output.close();}this.playback=null;this.overrides={};this.fx=[];this.fading=null;this.held=copy(this.frames).map(darkFrame);this.frames=copy(this.held);
   // The scene survives a disarm (the rig still gets its blackout above): the preview shows it again and re-arming sends it.
   if(this.scene)this.held=null;this.log('Physical output stopped. Hog channel handback remains manual.')}
  // lean: skip building the full runtime in the reply (show-control triggers do not need it).
@@ -725,7 +766,7 @@ export class Engine{
   if(!Object.hasOwn(COMMANDS,name))throw Error('Unknown command '+name);const def=COMMANDS[name];validate(def.schema,args);
   // Sound trigger tuning (channel, band, sensitivity, hold, gap) is a live adjustment like a fader, so it stays open.
   const soundTuning=name==='masters.assign'&&Object.keys(args).every(k=>['slot','sound','clearSound'].includes(k));
-  if(this.locked&&SHOW_EDITS.has(name)&&!soundTuning)throw Error('The performance lock is on: unlock it to change the show.');
+  if(this.locked&&SHOW_EDITS.has(name)&&!soundTuning)throw blocked('locked','The performance lock is on: unlock it to change the show.');
   if(name==='show.summary')return this.showSummary();
   if(name.startsWith('assistant.'))return this.assistantCommand(name,args);
   if(name==='show.versions')return {versions:this.versions.list()};if(name==='masters.status')return this.mastersReport();if(name==='show.files')return {folder:this.files.folder,current:this.showFileStatus(),files:this.files.list(args.query)};if(name==='show.check')return this.showCheck(args);if(name==='modules.status')return this.modulesStatus();if(name==='sound.inputs')return {inputs:this.show.audioInputs??[]};
@@ -736,7 +777,7 @@ export class Engine{
   if(name==='output.status')return this.outputStatus();if(name==='output.check'){const c={...this.show.settings,...Object.fromEntries(Object.entries(args).filter(([,v])=>v))};if(!args.source||args.adapter){const pick=pickSource(c,this.output.status().interfaces??[]);if(pick)c.source=pick.address}this.lastCheck=await(this.output.check?this.output.check(c):checkConnection(c));this.log(`Connection check · ${c.target} · ${this.lastCheck.ok?'all good':this.lastCheck.steps.filter(x=>!x.ok).map(x=>x.id).join(', ')+' failed'}`);return this.lastCheck}
   if(name==='target.presets'){const t=this.targetById(args.id);if(args.refresh)this.askPresets(t);return {target:t.id,requested:!!args.refresh,...(this.net.presets[t.id]??{at:null,presets:[]})}}
  if(name==='schema'){const all={version:1,commands:COMMANDS,profiles:PROFILE_DEFS,effects:EFFECTS,presets:this.allPresets(),code:CODE_DOC,icons:ICONS,media:BUILTIN_MEDIA};return args.only?{version:1,...Object.fromEntries(args.only.map(k=>[k,all[k]]))}:all}if(name==='effect.test')return this.effectTest(args);let created;
-  if(this.output.armed&&['show.import','show.open','fixture.patch','output.configure','cue.seek','effect.preview'].includes(name))throw Error('Disarm physical output before this operation.');
+  if(this.output.armed&&['show.import','show.open','fixture.patch','output.configure','cue.seek','effect.preview'].includes(name)&&!(name==='output.configure'&&args.whileArmed))throw blocked('armed',name==='output.configure'?'Disarm physical output before changing the Art-Net addresses, or change them while armed (whileArmed:true).':'Disarm physical output before this operation.',name==='output.configure'?{whileArmed:true}:undefined);
   if(PROGRAMMER.has(name)&&!this.inner)this.pushUndo();this.editing=name;
   // A version is written before a delete (at most one per 10 s; an earlier one already predates this delete).
   if(name.endsWith('.delete')&&SHOW_EDITS.has(name)&&name!=='fixture.delete'&&this.clock()-(this.deleteSnap??-Infinity)>10){this.deleteSnap=this.clock();try{this.versions.snapshot(this.show,'before-delete')}catch(e){this.log('No version could be written before this delete: '+e.message)}}
@@ -804,7 +845,7 @@ export class Engine{
    case 'tempo.nudge':this.setTempo(this.tempoBase()+args.delta,this.tempo.source??'set');break;
    case 'show.autosave':this.files.autosave=args.enabled;this.files.persist();this.log(`Show autosave ${args.enabled?'on':'off'}`);if(args.enabled)this.autosaveNow();created={autosave:args.enabled};break;
    case 'performance.lock':if(args.enabled&&!this.locked){this.versions.snapshot(this.show,'performance-lock');this.autosaveNow('lock')}this.locked=args.enabled;this.log(`Performance lock ${args.enabled?'on':'off'}`);break;
-   case 'show.restore':{if(this.output.armed)throw Error('Disarm output before restoring a show version.');const next=migrate(this.versions.read(args.id));next.settings=copy(this.show.settings);validateShow(next);
+   case 'show.restore':{if(this.output.armed)throw blocked('armed','Disarm output before restoring a show version.');const next=migrate(this.versions.read(args.id));next.settings=copy(this.show.settings);validateShow(next);
     this.versions.snapshot(this.show,'before-restore');this.resetLive();this.update(s=>{for(const k of Object.keys(s))delete s[k];Object.assign(s,next)});this.undoShow=null;this.log('Show restored from version '+args.id);break}
    // One action back to the same look: everything is restored first and output armed last, so the first packet out is the
    // whole look and there is no dark gap. Still needs the arm confirmation when it re-arms.
@@ -829,15 +870,23 @@ export class Engine{
     const cue={id:'ad-hoc',name:'Unsaved effect',duration:args.duration??20,loop:true,tracks:[{group:args.group,effect:args.effect,start:0,duration:args.duration??20,params:args.params,fadeIn:.5,fadeOut:.5}]};
     const probe=copy(this.show);probe.cues.push(cue);validateShow(probe);this.overrides={};this.fx=[];this.release=null;this.stack=null;this.startCue(cue);break;}
    case 'effect.save':if(!this.show.groups.some(g=>g.id===args.group))throw Error('Unknown group');validateEffectParams(args.effect,args.params,args.name);this.update(s=>this.upsert(s.effects,args));break;
+   case 'fog.flash':{const fog=new Set(this.show.fixtures.filter(f=>PROFILE_DEFS[f.profile]?.fog).map(f=>f.id));
+    if(!args.on){this.fogFlash=null;this.log('Flash fog off');created={on:false};break}
+    let ids=args.ids??(args.group?this.show.groups.find(g=>g.id===args.group)?.fixtures:null)??(this.selection.ids.some(id=>fog.has(id))?this.selection.ids:[...fog]);if(args.group&&!this.show.groups.some(g=>g.id===args.group))throw Error('Unknown group '+args.group);
+    ids=ids.filter(id=>fog.has(id));if(!ids.length)throw Error('No foggers in that set');const seconds=args.seconds??30;this.fogFlash={ids:new Set(ids),until:this.clock()+seconds,seconds};this.log(`Flash fog on · ${ids.length} unit${ids.length===1?'':'s'} · ${seconds} s`);created={on:true,ids,seconds};break}
+   case 'dmx.test':{this.ensureIds([args.id]);const f=fixtureIndex(this.show).get(args.id),n=PROFILE_DEFS[f.profile]?.channels||512;if(!Object.keys(args.channels).length)throw Error('Give at least one channel');for(const ch of Object.keys(args.channels))if(!/^[1-9][0-9]{0,2}$/.test(ch)||+ch>n||f.address+(+ch)-1>512)throw Error(`Channel ${ch} is outside ${args.id}'s ${n} channels`);
+    this.dmxTest.set(args.id,{...(this.dmxTest.get(args.id)??{}),...args.channels});this.log(`DMX test · ${args.id} · `+Object.entries(this.dmxTest.get(args.id)).map(([c,v])=>`ch${c}=${v}`).join(' ')+(this.output.armed?'':' (output is off: nothing is sent)'));created={dmxTest:{[args.id]:this.dmxTest.get(args.id)},armed:this.output.armed};break}
+   case 'dmx.clear':{if(args.id)this.dmxTest.delete(args.id);else this.dmxTest.clear();this.log('DMX test cleared'+(args.id?' · '+args.id:''));break}
    case 'fixture.lamp':{
-    if(!this.output.armed)throw Error('Lamp commands require armed physical output.');
+    if(!this.output.armed)throw blocked('disarmed','Lamp commands require armed physical output.');
     this.ensureIds(args.ids);
     for(const id of args.ids){const f=this.show.fixtures.find(f=>f.id===id);
      if(!PROFILE_DEFS[f.profile]?.lampControl||!f.enabled||!f.verified)throw Error('Lamp commands require an enabled lamp-control profile (MH7, 200W Beam or 7R).');
      if(this.show.settings.mappings[f.universe]===undefined)throw Error('Missing Art-Net route for Hog universe '+f.universe);
-     if(this.lampCommands.has(id)&&this.lampCommands.get(id).until>this.clock())throw Error('Lamp command already in progress for '+id);
+     // hold (MH7, like the Hog): the value stays until the next lamp command, which replaces it at once.
+     if(!PROFILE_DEFS[f.profile].lampControl.hold&&this.lampCommands.has(id)&&this.lampCommands.get(id).until>this.clock())throw Error('Lamp command already in progress for '+id);
     }
-    for(const id of args.ids)this.lampCommands.set(id,{action:args.action,until:this.clock()+5});
+    for(const id of args.ids){const c=PROFILE_DEFS[this.show.fixtures.find(f=>f.id===id).profile].lampControl;this.lampCommands.set(id,{action:args.action,until:c.hold?Infinity:this.clock()+(c.pulseSeconds??5),...(c.hold?{held:true}:{})})}
     this.log(`Fixture lamp ${args.action} requested · ${args.ids.join(', ')} · physical state unconfirmed`);break;
    }
    case 'fixture.set':this.ensureIds(args.ids);for(const id of args.ids)validateWheelAttributes(this.show.fixtures.find(f=>f.id===id),args.values);for(const id of args.ids)if(this.show.fixtures.find(f=>f.id===id).profile==='beam200'&&args.values.prism>1)throw Error('200W Beam supports one 3-face prism (0 or 1).');for(const id of args.ids){if(this.show.fixtures.find(f=>f.id===id).profile==='beam7r'&&(args.values.prism>1||args.values.gobo>14))throw Error('7R supports one 8-face prism and static gobos 0–14');if(this.show.fixtures.find(f=>f.id===id).profile==='mh7'&&(args.values.prism===3||args.values.gobo>12))throw Error('MH7 supports one prism at a time and static gobos 0–12');}const buffer=this.blind?this.blindOverrides:this.overrides;for(const id of args.ids){const next={...(buffer[id]??{})};if(args.values.color!==undefined){delete next.colorWheel;delete next.colorWheel2;}buffer[id]={...next,...copy(args.values)}}this.fadeFrom(args.ids,args.fade??this.show.playback.manualFade??0);if(!this.blind)this.fading=null;break;
@@ -884,7 +933,7 @@ export class Engine{
     const saved=this.files.write(existing?.name??name,this.show);this.files.track(saved.name,this.show);this.savedRevision=this.revision;created={file:saved};this.log('Show saved · '+saved.name);break;
    }
    case 'show.open':{
-    if(this.revision!==this.savedRevision&&!args.discard)throw Error(`The current show has unsaved changes${this.files.current?' to "'+this.files.current.name+'"':''}. Save it first, or pass discard:true (it is kept in show.versions).`);
+    if(this.revision!==this.savedRevision&&!args.discard)throw blocked('unsaved',`The current show has unsaved changes${this.files.current?' to "'+this.files.current.name+'"':''}. Save it first, or pass discard:true (it is kept in show.versions).`,{discard:true});
     const f=this.files.read(args.name);this.replaceShow(f.show,'before-open');this.files.track(f.name,this.show,f.modified);this.savedRevision=this.revision;created={file:{name:f.name,file:f.file}};this.log('Show opened · '+f.name);break;
    }
    case 'show.folder.set':created={folder:this.files.setFolder(args.path)};this.log('Shows folder · '+created.folder);break;
@@ -930,16 +979,18 @@ export class Engine{
     this.update(s=>{for(const x of s.groups)if(x.children?.includes(g.id)&&x.id!==p?.id){x.children=x.children.filter(c=>c!==g.id);if(!x.children.length)delete x.children}
      if(p){const t=s.groups.find(x=>x.id===p.id);t.children=t.children?.includes(g.id)?t.children:[...(t.children??[]),g.id]}});break}
    case 'group.delete':if(this.show.effects.some(e=>e.group===args.id))throw Error('A saved effect uses this group');this.update(s=>{s.groups=s.groups.filter(g=>g.id!==args.id);if(s.limits)s.limits=s.limits.filter(l=>l.group!==args.id);for(const x of s.groups)if(x.children?.includes(args.id)){x.children=x.children.filter(c=>c!==args.id);if(!x.children.length)delete x.children}if(s.visualizer)s.visualizer.hiddenGroups=s.visualizer.hiddenGroups.filter(g=>g!==args.id)});break;
-   case 'beam.save':this.update(s=>{s.beamPresets??=[];this.upsert(s.beamPresets,args.preset)});break;
+   case 'beam.save':this.update(s=>{s.beamPresets??=[];this.upsert(s.beamPresets,args.preset);if(args.first)toFront(s.beamPresets,args.preset.id)});break;
    case 'beam.capture':{this.ensureIds(args.ids);const index=fixtureIndex(this.show),first=(this.blind?this.previewFrames:this.frames).find(f=>f.id===args.ids[0]);if(!first)throw Error('No live frame for '+args.ids[0]);
     const attrs=PROFILE_DEFS[index.get(args.ids[0]).profile].attributes??[],keys=Object.keys(BEAM_VALUES.properties).filter(k=>attrs.includes(k)||(k==='prismRotation'&&attrs.includes('prism'))||(k==='opticalMode'&&PROFILE_DEFS[index.get(args.ids[0]).profile].opticalModes));
     const values=Object.fromEntries(keys.filter(k=>first[k]!==undefined).map(k=>[k,first[k]]));if(!Object.keys(values).length)throw Error('This fixture has no beam attributes to save');
-    const preset={id:args.id,name:args.name,values,profiles:[...new Set(args.ids.map(id=>index.get(id).profile))]};validate(BEAM_PRESET,preset);this.update(s=>{s.beamPresets??=[];this.upsert(s.beamPresets,preset)});created={preset};break;}
+    const preset={id:args.id,name:args.name,values,profiles:[...new Set(args.ids.map(id=>index.get(id).profile))]};validate(BEAM_PRESET,preset);this.update(s=>{s.beamPresets??=[];this.upsert(s.beamPresets,preset);if(args.first)toFront(s.beamPresets,preset.id)});created={preset};break;}
    case 'beam.apply':{const p=(this.show.beamPresets??[]).find(p=>p.id===args.id);if(!p)throw Error('Unknown beam preset');this.ensureIds(args.ids);const index=fixtureIndex(this.show),ids=args.ids.filter(id=>!p.profiles||p.profiles.includes(index.get(id).profile));
     if(!ids.length)throw Error(`${p.name} is for ${p.profiles.join(', ')}: none of these fixtures`);this.inner=true;try{await this.command('fixture.set',{ids,values:copy(p.values)},{lean:true})}finally{this.inner=false}created={applied:ids,skipped:args.ids.filter(id=>!ids.includes(id))};break;}
    case 'beam.delete':this.update(s=>{s.beamPresets=(s.beamPresets??[]).filter(p=>p.id!==args.id)});break;
    case 'palette.delete':this.update(s=>{s.palettes=s.palettes.filter(p=>p.id!==args.id)});break;
    case 'page.save':this.update(s=>this.upsert(s.pages,args.page));break;
+   case 'page.mark':{const page=this.show.pages.find(p=>p.id===args.id);if(!page)throw Error('Unknown page');const want=args.entries&&new Set(args.entries);if(want)for(const e of want)if(!page.cues.some(x=>x.id===e))throw Error('Unknown cue list entry '+e);
+    this.update(s=>{for(const e of s.pages.find(p=>p.id===args.id).cues)if(!want||want.has(e.id)){if(args.mark)e.mark=true;else delete e.mark}});created={marked:page.cues.filter(e=>(!want||want.has(e.id))).length,mark:args.mark};break;}
    case 'page.delete':this.update(s=>{s.pages=s.pages.filter(p=>p.id!==args.id)});if(this.stack?.page===args.id)this.stack=null;break;
    case 'page.go':{
     if(args.requestId&&this.requests.has(args.requestId))return {ok:true,duplicate:true,runtime:this.runtime()};
@@ -1060,7 +1111,9 @@ export class Engine{
    case 'ledwall.set':this.update(s=>Object.assign(s.ledWall,args));break;
    case 'master.set':this.master=args.value;break;
    case 'blackout.set':this.blackout=args.enabled;break;
-   case 'output.configure':validateNetwork(args);this.update(s=>Object.assign(s.settings,args));break;
+   case 'output.configure':{const {whileArmed,...c}=args;validateNetwork(c);
+    // whileArmed (operator confirmed): the armed output moves to the new addresses first; if that fails nothing is saved.
+    if(this.output.armed)await this.output.retarget({...this.show.settings,...c});this.update(s=>Object.assign(s.settings,c));break}
    // keepLook sends the look as it is (cues, masters, manual changes): after a restart or a network fault the operator gets
    // the same look back in one action, with no stop-and-replay gap. Without it, arming with anything running is refused.
    case 'output.arm':if(!args.keepLook&&(this.playback||this.layers.length||Object.keys(this.overrides).length||this.fx.length||this.fading||this.transition||this.release))throw Error('Stop preview and clear overrides before arming, or arm with keepLook:true to send the running cues, masters and manual changes as they are (what the preview shows).');
@@ -1101,7 +1154,7 @@ export class Engine{
  resumeStatus(){const r=this.resume;if(!r)return null;const pg=r.stack&&this.show.pages.find(p=>p.id===r.stack.page),i=pg?pg.cues.findIndex(e=>e.id===r.stack.entry):-1,e=i>=0?pg.cues[i]:null;
   return {at:r.at,reason:r.reason??'crash',armed:!!r.armed,scene:this.show.scenes.find(s=>s.id===r.scene)?.name??null,page:pg?.name??null,cue:e?{number:i+1,name:e.label??this.show.cues.find(c=>c.id===e.cue)?.name??e.cue}:null,master:r.master,tempo:r.tempo??null,
    running:(r.running??[]).map(x=>this.show.cues.find(c=>c.id===x.cue)?.name??x.cue),overrides:Object.keys(r.overrides??{}).length,effects:(r.fx??[]).length,kills:(r.kills??[]).length,blackout:!!r.blackout}}
- resetLive(){this.selection={ids:[],group:'all',revision:this.selection.revision+1};this.preview=null;this.blind=false;this.blindOverrides={};this.playback=null;this.layers=[];this.overrides={};this.fx=[];this.held=null;this.fading=null;this.transition=null;this.release=null;this.stack=null;this.blackout=false;this.scene=null;this.flashes.clear();this.bumps.clear();this.levels.clear();this.faderOwned.clear();this.undo=[]}
+ resetLive(){this.dmxTest.clear();this.fogFlash=null;this.selection={ids:[],group:'all',revision:this.selection.revision+1};this.preview=null;this.blind=false;this.blindOverrides={};this.playback=null;this.layers=[];this.overrides={};this.fx=[];this.held=null;this.fading=null;this.transition=null;this.release=null;this.stack=null;this.blackout=false;this.scene=null;this.flashes.clear();this.bumps.clear();this.levels.clear();this.faderOwned.clear();this.undo=[]}
  // Pre-show check: one list of what to look at before doors. Sends no DMX.
  async showCheck({network=true}={}){
   const rows=[],add=(id,label,state,detail)=>rows.push({id,label,state,detail}),out=this.outputStatus(),rep=this.patchReport();

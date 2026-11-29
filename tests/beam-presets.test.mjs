@@ -20,3 +20,11 @@ test('A beam preset captures the R3 soft look, applies only to R3s and gives the
 test('The R3 profile names its prisms as observed: 5-face, 8-face, both wide',async()=>{
  const {PROFILE_DEFS}=await import('../engine/model.mjs');assert.deepEqual(PROFILE_DEFS.rogue.prismNames,{1:'5-face',2:'8-face',3:'Both · wide'});
 });
+test('first:true puts a captured or saved beam preset at the top of the pool (Flowers, 2026-11-28)',async()=>{
+ const e=new Engine({output:{armed:false,send(){},status(){return {armed:false}},async arm(){},close(){}},clock:()=>0});
+ await e.command('fixture.set',{ids:r3,values:{gobo:15,prism:3}});e.tick();
+ await e.command('beam.capture',{id:'a',name:'A',ids:r3});await e.command('beam.capture',{id:'flowers',name:'Flowers',ids:r3,first:true});
+ assert.equal(e.show.beamPresets[0].id,'flowers');assert.deepEqual(e.show.beamPresets[0].values.gobo,15);
+ await e.command('beam.save',{preset:{...e.show.beamPresets.find(p=>p.id==='a')},first:true});assert.equal(e.show.beamPresets[0].id,'a');
+ await e.command('beam.save',{preset:{...e.show.beamPresets.find(p=>p.id==='flowers'),name:'Flowers 2'}});assert.equal(e.show.beamPresets[1].name,'Flowers 2','without first it stays where it is');
+});

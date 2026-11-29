@@ -48,7 +48,8 @@ is given up, so it cannot hold back the release behind it.
 
 - **Cue list row, right-click:** Fade & follow… (fade seconds, wait for GO or auto-follow and its wait), Rename on this
   page…, Duplicate cue (a library copy placed right after it, safe to edit), Move up / down, Edit cue content…, Follow
-  BPM / Set speed…, Remove from page. All go through `page.save` / `cue.save`, so the performance lock refuses them.
+  BPM / Set speed…, Mark: move in dark (`page.mark`), Remove from page. All go through `page.save` / `page.mark` /
+  `cue.save`, so the performance lock refuses them.
 - **GO bar:** Now shows elapsed and time left of the running cue (elapsed only for a loop); Next shows what GO runs and
   the auto-follow countdown.
 - **Kills and parks:** a killed group's pill turns red, and while anything is killed or parked a chip in the top bar says

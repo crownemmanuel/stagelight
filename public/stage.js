@@ -10,6 +10,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 // resolution steps down when frames run long so the desk stays smooth in a show.
 const LIGHT_BUDGET=12,LIGHT_SWAP_MARGIN=.15,MAX_PIXEL_RATIO=1.7,MIN_PIXEL_RATIO=1;
 const DOWN=new THREE.Vector3(0,-1,0),WHITE=new THREE.Color(0xffffff);
+const _fogTint=new THREE.Color(),_fogLed=new THREE.Color(),_up=new THREE.Vector3(0,1,0),_fogDown=new THREE.Vector3(0,-1,0);
 const _origin=new THREE.Vector3(),_direction=new THREE.Vector3(),_d=new THREE.Vector3(),_end=new THREE.Vector3(),_aim=new THREE.Vector3();
 export class Stage{
  constructor(container,fixtures,onSelect){
@@ -82,6 +83,25 @@ export class Stage{
  }
  label(text){const cv=document.createElement('canvas');cv.width=128;cv.height=48;const ctx=cv.getContext('2d');ctx.font='24px sans-serif';ctx.textAlign='center';ctx.fillStyle='#b1c4d5';ctx.fillText(text,64,32);const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(cv),transparent:true,depthTest:false,opacity:.7}));sprite.scale.set(.8,.3,1);return sprite}
  beamMaterial(){return new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0,side:THREE.DoubleSide,depthWrite:false,fog:false,toneMapped:false,blending:THREE.NormalBlending})}
+ // Vertical fog (fogjett): a column of soft puffs that rise (or fall, for a unit hung high, like V-Fog top), grow and fade while
+ // fog is above 0, tinted by the unit's LEDs; with haze in the room the LEDs also show as a soft ray along the column.
+ // Twelve soft sprites per unit sharing one texture, no scene light; it animates only while fog is on (returns true to keep drawing).
+ drawFog(n,s,now,dt){
+  const cur=n.current,on=n.f.enabled,fogT=on?(s.fog??0):0,intT=on?(s.intensity??0):0;cur.fog=(cur.fog??0)+(fogT-(cur.fog??0))*Math.min(1,dt*2.5);cur.intensity+=(intT-cur.intensity)*Math.min(1,dt*10);
+  if(Math.abs(fogT-cur.fog)<.002)cur.fog=fogT;const hung=n.root.position.y>3,dir=hung?-1:1,origin=_origin.copy(n.root.position);origin.y+=hung?-.05:.32;
+  const fog=cur.fog,lit=cur.intensity;n.lens.material.color.copy(n.color).multiplyScalar(.015+lit*.985);
+  if(fog>.005&&!n.plume){n.plume=new THREE.Group();this.scene.add(n.plume);const tex=this.smokeTexture();for(let k=0;k<12;k++)n.plume.add(new THREE.Sprite(new THREE.SpriteMaterial({map:tex,color:0xffffff,transparent:true,opacity:0,depthWrite:false,fog:false,toneMapped:false})))}
+  if(n.plume){n.plume.visible=fog>.005;if(n.plume.visible){const t=now/1000,rise=1.2+fog*4.3;_fogTint.setRGB(.62,.64,.68).lerp(_fogLed.copy(n.color),Math.min(1,lit*.75)).multiplyScalar(.85+lit*.45);
+   n.plume.children.forEach((p,k)=>{const ph=(t/3.2+k/12)%1,wob=ph*.35;p.position.set(origin.x+Math.sin(k*2.1+t*.9)*wob,origin.y+dir*ph*rise,origin.z+Math.cos(k*1.7+t*.8)*wob);const r=.6+ph*(1.6+fog*1.8);p.scale.set(r,r,1);p.material.rotation=k*1.3+t*.15*(k%2?1:-1);
+    p.material.color.copy(_fogTint);p.material.opacity=fog*.62*(ph<.15?ph/.15:1)*(1-ph*.85)})}}
+  const ray=lit>.001&&this.haze>.001;if(ray&&!n.beams.length)n.beams.push(this.beam());
+  for(const b of n.beams){b.visible=ray;if(!ray)continue;b.position.copy(origin);b.quaternion.setFromUnitVectors(DOWN,hung?_fogDown:_up);b.scale.set(.55,hung?Math.min(6,origin.y):6,.55);this.paintBands(b,n.bands,n.bandKey,n.color);b.material.opacity=lit*this.haze*.14}
+  n.spot.visible=false;n.lightIntensity=0;return fog>.005||Math.abs(fogT-cur.fog)>0;
+ }
+ // One soft round smoke texture (radial gradient with a little noise), made once and shared by every fog puff.
+ smokeTexture(){if(this.smokeTex)return this.smokeTex;const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d'),r=g.createRadialGradient(32,32,2,32,32,32);r.addColorStop(0,'rgba(255,255,255,.9)');r.addColorStop(.45,'rgba(255,255,255,.45)');r.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=r;g.fillRect(0,0,64,64);
+  for(let i=0;i<40;i++){const a=i*2.399,d=(i*7%23)/23*22;g.fillStyle=`rgba(255,255,255,${.04+(i%5)*.012})`;g.beginPath();g.arc(32+Math.cos(a)*d,32+Math.sin(a)*d,4+(i%4)*2,0,7);g.fill()}
+  this.smokeTex=new THREE.CanvasTexture(c);this.smokeTex.colorSpace=THREE.SRGBColorSpace;return this.smokeTex}
  // Haze cones are made as they are needed: one per head, more only while a prism splits the beam.
  beam(){const cone=new THREE.Mesh(this.geometry('cone',()=>{const g=new THREE.ConeGeometry(1,1,24,1,true).toNonIndexed();g.translate(0,-.5,0);return g}),this.beamMaterial());cone.visible=false;this.scene.add(cone);return cone}
  makeFixture(f){
@@ -99,12 +119,14 @@ export class Stage{
   if(f.profile==='reveE3'){housing.scale.set(.35,.35,.35);barrel.geometry=this.geometry('barrelReve',()=>new THREE.CylinderGeometry(.075,.09,.5,16));barrel.position.y=-.27;
    const reflector=new THREE.Mesh(this.geometry('reflector',()=>new THREE.SphereGeometry(.17,16,12)),headMaterial);reflector.scale.set(1,.8,1);reflector.position.y=.05;head.add(reflector);reflector.userData.id=f.id;this.targets.push(reflector);
    const yoke=new THREE.Mesh(this.geometry('yoke',()=>new THREE.TorusGeometry(.22,.018,6,16,Math.PI)),bodyMaterial);yoke.rotation.z=Math.PI;yoke.position.y=.05;head.add(yoke);lens.geometry=this.geometry('lensReve',()=>new THREE.CylinderGeometry(.07,.07,.02,16));lens.position.y=-.53}
+  // Fog Fury Jett: a floor box, no head and no beam.
+  if(f.profile==='fogjett'){housing.scale.set(.45,.3,.35);housing.position.y=.15;head.visible=false}
   // House pendant: ceiling canopy, drop cord and a short cylindrical shade pointing straight down.
   if(f.profile==='pendant4'){housing.scale.set(.4,.2,.4);const cord=new THREE.Mesh(this.geometry('cord',()=>new THREE.CylinderGeometry(.008,.008,.3,4)),bodyMaterial);cord.position.y=-.15;root.add(cord);
    barrel.geometry=this.geometry('barrelPendant',()=>new THREE.CylinderGeometry(.12,.15,.22,16));barrel.position.y=-.05;lens.geometry=this.geometry('lensPendant',()=>new THREE.CylinderGeometry(.13,.13,.015,16));lens.position.y=-.17}
   // Real scene illumination makes dimmer changes visible on room surfaces too. Heads that may use it borrow one of the
   // pooled lights while they are among the brightest; the 49 face ellipsoidals and the house pendants draw beams and pools only.
-  const lit=f.enabled&&!['reveE3','pendant4'].includes(f.profile);
+  const lit=f.enabled&&!['reveE3','pendant4','fogjett'].includes(f.profile);
   const label=this.label(f.verified?f.id:(f.profile==='unknown'||f.profile==='pendant4')&&!f.id.startsWith('grid-pending-')&&!f.id.startsWith('generic-')?f.id+'?':'?');label.position.set(0,floor?.18:.32,0);root.add(label);
   const spot=new THREE.Mesh(this.geometry('spot',()=>new THREE.CircleGeometry(1,48).toNonIndexed()),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0,depthWrite:false,fog:false,toneMapped:false,blending:THREE.NormalBlending}));spot.rotation.x=-Math.PI/2;spot.position.y=.015;spot.visible=false;this.scene.add(spot);
   this.nodes.set(f.id,{f,isMoving,lit,root,housing,head,lens,label,beams:[this.beam()],spot,light:null,frame:null,color:new THREE.Color(1,1,1),bands:[],bandKey:'solid',current:{intensity:0,color:[1,1,1],white:0,pan:f.calibration.home[0],tilt:f.calibration.home[1],zoom:.5,frost:0,prism:0}});
@@ -119,8 +141,8 @@ export class Stage{
  }
  dispose(obj){obj.traverse(o=>{if(o.userData.ownGeometry)o.geometry?.dispose();if(o.material&&!Object.values(this.mats).includes(o.material)){o.material.map?.dispose();o.material.dispose()}})}
  setFixtures(fixtures){
- const keep=new Set(fixtures.map(f=>f.id));for(const [id,n] of this.nodes){if(keep.has(id))continue;for(const obj of [n.root,...n.beams,n.spot]){this.scene.remove(obj);this.dispose(obj)}for(const slot of this.lights)if(slot.node===n)slot.node=null;this.nodes.delete(id)}this.targets=this.targets.filter(t=>keep.has(t.userData.id));
- this.fixtures=fixtures;for(const f of fixtures){const n=this.nodes.get(f.id);if(n){n.f=f;n.frame=null;n.lit=f.enabled&&!['reveE3','pendant4'].includes(f.profile);n.root.position.fromArray(f.position);const floor=isFloorMounted(f);n.housing.position.y=floor?-.56:0;n.head.position.y=floor?-.33:-.23;n.label.position.y=floor?.18:.32}else this.makeFixture(f)}this.dirty=true}
+ const keep=new Set(fixtures.map(f=>f.id));for(const [id,n] of this.nodes){if(keep.has(id))continue;for(const obj of [n.root,...n.beams,n.spot,...(n.plume?[n.plume]:[])]){this.scene.remove(obj);this.dispose(obj)}for(const slot of this.lights)if(slot.node===n)slot.node=null;this.nodes.delete(id)}this.targets=this.targets.filter(t=>keep.has(t.userData.id));
+ this.fixtures=fixtures;for(const f of fixtures){const n=this.nodes.get(f.id);if(n){n.f=f;n.frame=null;n.lit=f.enabled&&!['reveE3','pendant4','fogjett'].includes(f.profile);n.root.position.fromArray(f.position);const floor=isFloorMounted(f);n.housing.position.y=floor?-.56:0;n.head.position.y=floor?-.33:-.23;n.label.position.y=floor?.18:.32}else this.makeFixture(f)}this.dirty=true}
  // While the wall video link draws a stream (public/wall-video.js sets this.wall), engine frames go to its history and
  // it sets this.frames itself, delayed to each video frame's stamp. Without a stream this is the whole path, as before.
  update(frames,at){if(this.wall){this.wall.lights(frames,at);return}this.frames=frames;this.dirty=true}
@@ -191,6 +213,7 @@ export class Stage{
   let moving=false;const candidates=[];
   if(this.alignmentPreview!==this.lastAlignment||this.haze!==this.lastHaze){this.lastAlignment=this.alignmentPreview;this.lastHaze=this.haze;this.dirty=true}
   for(const s of this.frames??[]){const n=this.nodes.get(s.id);if(!n)continue;const cur=n.current;if(n.frame!==s)this.resolveFrame(n,s);
+   if(n.f.profile==='fogjett'){if(this.drawFog(n,s,now,dt))moving=true;continue}
    for(const key of ['intensity','pan','tilt','zoom','frost','white']){const target=s[key]??0,delta=target-cur[key];if(Math.abs(delta)>1e-4){cur[key]+=delta*blend;moving=true}else cur[key]=target}
    cur.prism=s.prism;cur.opticalMode=s.opticalMode;
    const aligning=this.alignmentPreview?.id===s.id,bands=n.bands,color=n.color,intensity=aligning?Math.max(.5,cur.intensity):(n.f.enabled?cur.intensity:0);const origin=_origin.copy(n.root.position);origin.y+=n.head.position.y;

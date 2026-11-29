@@ -100,3 +100,12 @@ The network recovery has been tested with stand-in sockets, not by pulling the c
 - `override.undo` (⌘Z) undoes the last change in the programmer. A slider drag is one step. Clear can be undone.
 - `show.undo` (⇧⌘Z) puts the show back as it was before the last edit. It works while armed and never stops what is playing; pressing it again redoes the edit. The performance lock refuses it, like any edit.
 - Every delete writes a show version first (at most one per 10 seconds), so older states are in `show.versions`.
+
+## Changing Art-Net addresses while output is on (2026-11-29)
+
+Settings → Art-Net output → **Save addresses** while output is armed opens the refusal pop-up; **Do it with output on** switches the live output to the new network card and console IP without turning it off (`output.configure` with `whileArmed: true`, `lights_output_configure`). The new socket is opened before the old one is closed, so a card or address that cannot be used leaves output and the saved addresses as they were. Without `whileArmed` the command is still refused while armed.
+
+## Refusals with a way out (2026-11-29)
+
+When the desk is refused something because output is on, the show is locked, the open show has unsaved changes or (for lamp commands) output is off, it opens one pop-up that says why and offers the ways out: **Turn output off and continue**, **Do it with output on** (only where the engine allows it, today the Art-Net addresses), **Unlock and continue**, **Save, then continue**, **Continue without saving**, **Arm output…**. The chosen way runs first, then the original command again. Cancel leaves everything as it was. Agents get the same information as `[blocked: …]` at the end of the error.
+

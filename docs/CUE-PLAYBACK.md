@@ -70,3 +70,21 @@ The stop button beside the page name in Show mode (and `page.release {id, fade?}
 ## Blind GO previews — 2026-11-01
 
 Blind means nothing you do reaches the stage. In Blind, the desk's **GO** (and Space) previews the next entry of the cue list (`preview.cue {page, entry}`) instead of playing it, and the button reads **PREVIEW**. Each further GO previews the entry after it. **Send to live** in the banner, or **Shift+Space**, plays the previewed cue live (`preview.go_live`). Masters, sound triggers and `page.go` from OSC, MCP or Companion stay live; agents preview with `lights_preview_cue`. The operator expected Blind to keep GO off the stage (2026-11-01).
+
+## Mark: move in dark — 2026-11-28
+
+Like Hog 4's mark cues. The operator saw Hill come up with its MH7 gobos and colour wheels changing (passing other colours before green) and the heads swinging into place. A marked cue-list entry fixes that: its lights get ready while they are still dark.
+
+- **Before the GO.** While the entry before a marked one is running (it is the active page's current entry), every fixture the marked entry uses that has been dark for 0.5 s takes that entry's colour, position and beam (its state at time 0). It stays at zero, so nothing shows. A part cue (`only`) presets only its own parts.
+- **At the GO.** Fixtures that were dark in the outgoing look take the new colour, position and beam at once, and only their intensity fades. Without mark, `blendState` crossfades colour and pan and switches gobo, prism and wheel slots halfway through the fade, in view.
+- **Never moved:** fixtures driven by a running cue's track or a programmer effect (a chase's off steps are not "dark"), fixtures with programmer values, and Highlighted fixtures. A fixture that lights up stops being marked at once.
+- **Not saved anywhere else.** The mark is applied to the output frames only. `engine.programmed`, recording, release fades and look reports never see it. Fixtures lit in both cues still crossfade as usual: that is a deliberate live change.
+- **Limit.** It only knows the next entry of the cue list that is running. Masters, scenes and cues played from the Library are not marked.
+
+| Command | MCP tool | What it does |
+| --- | --- | --- |
+| `page.mark {id, entries?, mark}` | `lights_page_mark` | Marks (or with `mark:false` clears) entries; without `entries`, the whole page. Saved as `entry.mark` in the show; `page.save` takes `mark` on an entry too. |
+
+Readback: `runtime.stack.next` has `mark:true` and `marked` (how many fixtures are moved in dark right now). The built-in assistant sets `entry.mark` through `page.save` (its tool list is full).
+
+On the desk, a marked entry shows a blue **Mark** badge. Right-click a cue row: **Mark: move in dark before this cue** / **Stop marking**. Right-click a page: **Mark every cue (move in dark)** / **Stop marking every cue**.

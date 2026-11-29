@@ -177,6 +177,7 @@ body[data-mode=build] .cue-row{padding-right:84px}
 .badges{display:flex;gap:5px;margin-top:5px}
 .badge{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--muted);background:#ffffff0a;padding:2px 8px;border-radius:var(--pill)}
 .badge.auto{color:var(--warm);background:#f2c27c1a}
+.badge.mark{color:#9fb7ff;background:#9fb7ff1a}
 .badge.muted{padding:2px 6px}
 .cue-state{font-size:11px;font-weight:600;letter-spacing:1px}
 .cue-progress{position:absolute;left:0;bottom:0;height:3px;width:100%}
@@ -1067,3 +1068,6 @@ body{grid-template-columns:minmax(0,1fr)}
 
 /* Blind: GO previews instead of going live (go() in app.js). */
 .go-button.blind-go{background:#4b3a78;color:#efe8ff;box-shadow:none}
+
+.dmx-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:6px 0}
+.dmx-grid input{width:100%}

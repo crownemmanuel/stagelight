@@ -10,8 +10,12 @@ export const PROFILE_DEFS = {
   reveE3:{name:'Ovation Rêve E-3 · 12ch',channels:12,moving:false,attributes:['intensity','color','white','amber','mint'],source:'https://chauvetprofessional.com/wp-content/uploads/2021/03/Ovation-Reve-E-3_UM_Rev14.pdf'},
   // Hog "RGBW Pendant Light 4ch" house lights. Layout from the Hog Fixture Builder (operator photo 2026-10-28): ch1 Intensity, ch2 Red, ch3 Green, ch4 Blue, each 0-255. No white channel despite the name.
   pendant4:{name:'RGBW Pendant Light · Hog 4ch (dimmer, R, G, B)',channels:4,moving:false,attributes:['intensity','color']},
+  // Unbranded vertical fogger driven by the Hog's "Fog Fury Jett 7ch" type. Layout read from the Hog's DMX Output screen
+  // (operator photos 2026-11-29, unit 2305 at 6:298): ch1 fog (0 off, 255 fog), ch2-4 red/green/blue levels (the Hog's I Red/
+  // Green/Blue: colour and brightness in one), ch5 amber, ch6 strobe 0, ch7 held at 255. Same order as ADJ's Fog Fury Jett 7ch.
+  fogjett:{name:'Vertical fog · Hog "Fog Fury Jett 7ch"',channels:7,moving:false,fog:true,attributes:['intensity','color','amber','fog'],source:'https://www.adj.com/cdn/shop/files/ADJ_Fog_Fury_Jett_-_User_Manual_2022-03-16.pdf'},
   rogue:{colorWheel:COLOR_WHEELS.rogue,name:'Rogue R3 Beam · 16ch',prismNames:{1:'5-face',2:'8-face',3:'Both · wide'},prismNote:'Observed on the venue units 2026-10-31: prism 1 (ch10) is the 5-facet narrow spread, prism 2 (ch12) the 8-facet; both in = full spread. Hog soft look = prism 1 in, frost 0, focus 255 (frost alone barely shows).',channels:16,moving:true,attributes:['intensity','color','pan','tilt','movementSpeed','gobo','prism','prismRotation','frost','focus'],source:'https://chauvetprofessional.com/wp-content/uploads/2021/04/Rogue_R3_Beam_UM_Rev6-1.pdf'},
-  mh7:{colorWheel:COLOR_WHEELS.mh7,defaultOpticalMode:'beam',defaultGobo:0,opticalModes:['spot','beam'],lampControl:{channel:21,strike:50,douse:70,neutral:0,pulseSeconds:5},name:'Martin RUSH MH 7 Hybrid · 21ch',channels:21,moving:true,attributes:['intensity','color','pan','tilt','opticalMode','zoom','focus','frost','gobo','prism','prismRotation'],source:'https://www.fullcompass.com/common/files/27391-MartinProfessionalRUSHMH7HybridUserManual.pdf'},
+  mh7:{colorWheel:COLOR_WHEELS.mh7,defaultOpticalMode:'beam',defaultGobo:0,opticalModes:['spot','beam'],lampControl:{channel:21,strike:40,douse:70,neutral:0,hold:true},name:'Martin RUSH MH 7 Hybrid · 21ch',channels:21,moving:true,attributes:['intensity','color','pan','tilt','opticalMode','zoom','focus','frost','gobo','prism','prismRotation'],source:'https://www.fullcompass.com/common/files/27391-MartinProfessionalRUSHMH7HybridUserManual.pdf'},
   unknown:{name:'Unverified fixture · preview only',channels:0,moving:true,attributes:['intensity','color','pan','tilt']}
 };
 export const EFFECTS = {
@@ -81,7 +85,7 @@ export function syncGroups(show){
  return show;
 }
 // Attribute families, like the Hog's I/C/P/B record masks: what a cue saved with only some parts records and plays.
-export const ATTRIBUTE_FAMILIES={intensity:['intensity'],color:['color','white','amber','mint','colorWheel','colorWheel2'],position:['pan','tilt','movementSpeed'],beam:['gobo','goboShake','prism','prismRotation','frost','focus','zoom','opticalMode']};
+export const ATTRIBUTE_FAMILIES={intensity:['intensity','fog'],color:['color','white','amber','mint','colorWheel','colorWheel2'],position:['pan','tilt','movementSpeed'],beam:['gobo','goboShake','prism','prismRotation','frost','focus','zoom','opticalMode']};
 export function migrate(show){
  if(!show.pages)show.pages=[{id:'scene-1',name:'Scene 1',color:'#8bc9d0',cues:show.cues.map((c,i)=>({id:'entry-'+(i+1),cue:c.id,fade:2,follow:'manual'}))}];
  if(!show.groups.some(g=>g.id==='movers'))show.groups.push({id:'movers',name:'All moving heads',fixtures:show.fixtures.filter(f=>f.enabled&&['rogue','mh7','beam200','beam7r'].includes(f.profile)).map(f=>f.id)});

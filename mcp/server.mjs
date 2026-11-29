@@ -20,7 +20,10 @@ async function execute(name,args){
   let response;try{response=await fetch(base+'/api/command',{method:'POST',headers:{'content-type':'application/json','x-lights-token':token},body:JSON.stringify({command:name,args})})}catch{token=null;throw down()}
   const result=await response.json().catch(()=>({error:`The engine sent a reply that could not be read (HTTP ${response.status})`}));
   if(response.status===403&&attempt===0&&/token/i.test(result.error??'')){token=null;continue}
-  if(!response.ok)throw Error(result.error??`HTTP ${response.status}`);return result}
+  // A refusal the operator can get past carries blocked {code, override?}: name it, and the args that would do it anyway
+  // (only with the operator's go-ahead; turning output off or unlocking is theirs to decide).
+  const b=result.blocked,how=b?` [blocked: ${b.code}${b.override?`; with the operator's go-ahead, repeat with ${JSON.stringify(b.override)}`:''}]`:'';
+  if(!response.ok)throw Error((result.error??`HTTP ${response.status}`)+how);return result}
 }
 async function handle(req){
  switch(req.method){

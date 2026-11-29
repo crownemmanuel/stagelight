@@ -27,14 +27,14 @@ let mode=store.get('mode','show'),pageId=store.get('page',null),standby=null,sel
 // The masters are the default pane under the stage (operator request 2026-11-28). A viewer from before then is moved to them once; after that their own choice is kept.
 if(store.get('paneDefault','')!=='masters'){store.set('paneDefault','masters');store.set('bottomPane','masters')}
 let railTab=store.get('railTab','pages'),pane=store.get('bottomPane','masters'),sceneKey='';
-let fxMode=store.get('fxMode','preview'),ovTab='props',stageView=store.get('stageView','stage'),viewSource='live',selectionRevision=0,side='cues',progTab='look',editingEntry=null,ledOpen=false,positionMode='joystick',joystickSpeed=.1,destroyJoystick=null,aligning=null,liveKey='';
+let fxMode=store.get('fxMode','preview'),ovTab='props',stageView=store.get('stageView','stage'),viewSource='live',selectionRevision=0,side='cues',progTab='look',editingEntry=null,ledOpen=false,positionMode='joystick',presetPool=store.get('presetPool','position'),joystickSpeed=.1,destroyJoystick=null,aligning=null,liveKey='';
 const format=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
 const hexOf=c=>'#'+c.map(x=>Math.round(x*255).toString(16).padStart(2,'0')).join('');
 function fillIcons(root=document){for(const el of root.querySelectorAll('[data-icon]'))if(!el.firstElementChild||el.firstElementChild.tagName!=='svg')el.insertAdjacentHTML('afterbegin',icon(el.dataset.icon))}
 // Every toast also goes into the message log (☰ → Messages), so a failure that flashed by can still be read. Errors stay
 // up longer and are red.
 const messages=createMessageLog();
-function toast(text,kind='info',action=null){messages.push(text,kind);const t=$('#toast');t.textContent=text;if(action){const b=document.createElement('button');b.className='toast-action';b.textContent=action.label;b.onclick=()=>{t.hidden=true;action.run()};t.append(b)}t.classList.toggle('error',kind==='error');t.classList.toggle('has-action',!!action);t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,action?8000:kind==='error'?8000:5000);paintMessages()}
+function toast(text,kind='info',action=null){if(!text)return;messages.push(text,kind);const t=$('#toast');t.textContent=text;if(action){const b=document.createElement('button');b.className='toast-action';b.textContent=action.label;b.onclick=()=>{t.hidden=true;action.run()};t.append(b)}t.classList.toggle('error',kind==='error');t.classList.toggle('has-action',!!action);t.hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.hidden=true,action?8000:kind==='error'?8000:5000);paintMessages()}
 // Show undo (show.undo / runtime.showUndo): one step back to before the last show edit; pressing it again redoes.
 function showUndo(){const u=undoText(runtime?.showUndo?.label);if(!u)return toast('No show edit to undo.');quiet(command('show.undo',{}).then(()=>toast(u.redo?`Redone: ${u.words}.`:`Undone: ${u.words}.`,'info',{label:u.redo?'Undo':'Redo',run:showUndo})))}
 const undoToast=text=>toast(text,'info',{label:'Undo',run:showUndo});
@@ -45,7 +45,24 @@ let seenErrors=0;
 function paintMessages(){const n=messages.errors(),b=$('[data-menu=messages] small');if(b)setText(b,n?`${n} error${n===1?'':'s'}`:'');$('#menuButton')?.classList.toggle('alert',n>seenErrors)}
 function setText(el,value){if(el&&el.textContent!==value)el.textContent=value}
 // timeout (ms) is for presses that must never hang: a master let-go waiting behind a stuck request would leave a flash on.
-async function command(name,args={},{timeout}={}){const ctl=timeout?new AbortController():null,timer=ctl&&setTimeout(()=>ctl.abort(),timeout);try{const r=await fetch('/api/command',{method:'POST',headers:{'content-type':'application/json','x-lights-token':token},body:JSON.stringify({command:name,args}),...(ctl?{signal:ctl.signal}:{})});const v=await r.json();if(!r.ok)throw Error(v.error);if(v.runtime){if(v.runtime.revision!==rev)await refresh().catch(()=>{});else paint(v.runtime)}return v}catch(e){const msg=e.name==='AbortError'?`The engine did not answer ${name} in time.`:e.message;toast(msg,'error');throw Error(msg)}finally{clearTimeout(timer)}}
+async function command(name,args={},{timeout,unblocked=false}={}){const ctl=timeout?new AbortController():null,timer=ctl&&setTimeout(()=>ctl.abort(),timeout);let way=null;try{const r=await fetch('/api/command',{method:'POST',headers:{'content-type':'application/json','x-lights-token':token},body:JSON.stringify({command:name,args}),...(ctl?{signal:ctl.signal}:{})});const v=await r.json();if(!r.ok){if(v.blocked&&!unblocked)way={...v.blocked,error:v.error};throw Error(v.error)}if(v.runtime){if(v.runtime.revision!==rev)await refresh().catch(()=>{});else paint(v.runtime)}return v}catch(e){if(way)return wayOut(name,args,way);const msg=e.name==='AbortError'?`The engine did not answer ${name} in time.`:e.message;toast(msg,'error');throw Error(msg)}finally{clearTimeout(timer)}}
+// One pop-up for every refusal the operator can get past (error.blocked from the engine, 2026-11-29): it says why and offers
+// the ways out (turn output off, do it with output on, unlock, save first, continue without saving, arm), then runs the
+// command again, so the caller carries on as if it had worked. Cancel rejects quietly (an empty message, which toast ignores).
+const WAY_TITLE={armed:'Output is on',locked:'The show is locked',unsaved:'Unsaved changes',disarmed:'Output is off'};
+function wayOut(name,args,way){return new Promise((resolve,reject)=>{
+ const again=(extra={})=>command(name,{...args,...extra}).then(resolve,reject),file=runtime?.showFile?.name,b=[];
+ if(way.code==='armed'){if(way.override)b.push(['wayOverride','primary danger','Do it with output on',()=>again(way.override)]);b.push(['wayDisarm',way.override?'ghost-button danger':'primary danger','Turn output off and continue',()=>command('output.disarm',{},{unblocked:true}).then(()=>{toast('Output off. Arm again when you are ready.');return again()})])}
+ if(way.code==='locked')b.push(['wayUnlock','primary danger','Unlock and continue',()=>command('performance.lock',{enabled:false},{unblocked:true}).then(()=>{toast('Performance lock off. Lock it again for the show.');return again()})]);
+ if(way.code==='unsaved'){if(file)b.push(['waySave','primary','Save, then continue',()=>command('show.save',{},{unblocked:true}).then(()=>again())]);b.push(['wayDiscard',file?'ghost-button danger':'primary danger','Continue without saving',()=>again(way.override)])}
+ if(way.code==='disarmed')b.push(['wayArm','primary danger','Arm output…',()=>{reject(Error(''));armDialog()}]);
+ const hint=way.code==='armed'?`Turning output off blacks out the rig.${way.override?' Doing it with output on changes what the rig receives right away.':''}`:way.code==='unsaved'?'A copy of the current show is kept in Settings → Show versions.':way.code==='locked'?'Playback, masters and output keep working while locked.':'';
+ dialog(WAY_TITLE[way.code]??'Not done',`<p>${esc(way.error)}</p>${hint?`<p class="hint">${esc(hint)}</p>`:''}<div class="dialog-actions"><button class="ghost-button" id="wayCancel">Cancel</button>${b.map(([id,cls,label])=>`<button id="${id}" class="${cls}">${esc(label)}</button>`).join('')}</div>`);
+ let done=false;const quit=()=>{if(!done){done=true;reject(Error(''))}};
+ $('#wayCancel').onclick=()=>{quit();$('#dialog').close()};$('#dialog').addEventListener('close',quit,{once:true});
+ // The dialog closes after the way out unless what follows (armDialog, or the caller) has already put up another one.
+ for(const [id,,,run] of b)$('#'+id).onclick=async()=>{done=true;$$('#dialogBody button').forEach(x=>x.disabled=true);try{await run()}catch{}if($('#'+id))$('#dialog').close()};
+})}
 const quiet=p=>p.catch(()=>{});
 // One refresh at a time: frames that arrive while it loads do not start more (each would redraw the whole desk).
 // A standby or open entry that is no longer on the page is dropped, so GO is never left disabled by a deleted cue.
@@ -236,7 +253,7 @@ function closeMenu(){$('#ctxMenu').hidden=true}
 // speed, and remove it from this page (the cue stays in the Library).
 function openCueMenu(entryId,x,y){
  const p=page(),e=p?.cues.find(c=>c.id===entryId),cue=e&&show.cues.find(c=>c.id===e.cue);if(!cue)return;const idx=p.cues.indexOf(e);const live=runtime?.tempo?.bpm,item=(act,ic,label,danger=false)=>`<button role="menuitem" data-ctx="${act}" class="${danger?'danger':''}"><span data-icon="${ic}"></span>${label}</button>`;
- $('#ctxMenu').innerHTML=`<div class="ctx-title">${esc(e.label??cue.name)}</div>`+(cue.bpm?item('nobpm','close',`Stop following BPM (written at ${Math.round(cue.bpm)})`):item('bpm','wave',`Follow BPM${live?` · now ${Math.round(live)}`:' (tap tempo)'}`))+item('speed','speed',`Set speed… (now ×${cue.speed??1}${cue.bpm?', follows tempo':', own speed'})`)+'<hr>'+item('timing','fade',`Fade & follow… (${e.fade>0?fmtSeconds(e.fade):'cut'}${e.follow==='auto'?' · auto':''})`)+item('rename','edit','Rename on this page…')+item('duplicate','copy','Duplicate cue')+(idx>0?item('up','up','Move up'):'')+(idx<p.cues.length-1?item('down','down','Move down'):'')+item('content','sliders','Edit cue content…')+'<hr>'+item('remove','trash',`Remove from ${esc(p.name)}`,true);
+ $('#ctxMenu').innerHTML=`<div class="ctx-title">${esc(e.label??cue.name)}</div>`+(cue.bpm?item('nobpm','close',`Stop following BPM (written at ${Math.round(cue.bpm)})`):item('bpm','wave',`Follow BPM${live?` · now ${Math.round(live)}`:' (tap tempo)'}`))+item('speed','speed',`Set speed… (now ×${cue.speed??1}${cue.bpm?', follows tempo':', own speed'})`)+'<hr>'+item('timing','fade',`Fade & follow… (${e.fade>0?fmtSeconds(e.fade):'cut'}${e.follow==='auto'?' · auto':''})`)+item(e.mark?'unmark':'mark','moon',e.mark?'Stop marking (no move in dark)':'Mark: move in dark before this cue')+item('rename','edit','Rename on this page…')+item('duplicate','copy','Duplicate cue')+(idx>0?item('up','up','Move up'):'')+(idx<p.cues.length-1?item('down','down','Move down'):'')+item('content','sliders','Edit cue content…')+'<hr>'+item('remove','trash',`Remove from ${esc(p.name)}`,true);
  showCtxMenu(x,y);
  const save=next=>quiet(command('cue.save',{cue:next}));
  const run={bpm:()=>save({...structuredClone(cue),bpm:Math.round(live??120)}).then(()=>toast(`${cue.name} follows the BPM: tap tempo speeds it up or slows it down.`)),
@@ -246,6 +263,9 @@ function openCueMenu(entryId,x,y){
    $$('[data-sp]').forEach(b=>b.onclick=()=>{$('#spValue').value=b.dataset.sp;$$('[data-sp]').forEach(x=>x.classList.toggle('active',x===b))});
    $('#spSave').onclick=()=>{const n=structuredClone(cue),sp=Math.max(.25,Math.min(4,+$('#spValue').value||1)),on=$('#spFollow').checked;if(on)n.bpm=cue.bpm??Math.round(live??120);else delete n.bpm;if(sp===1)delete n.speed;else n.speed=sp;$('#dialog').close();save(n).then(()=>toast(`${cue.name}: ×${sp}, ${on?'follows the show tempo':'own speed'}.`))}},
   remove:()=>quiet(command('page.save',{page:{...p,cues:p.cues.filter(c=>c.id!==entryId)}}).then(()=>toast(`Removed ${cue.name} from ${p.name}. It is still in the Library.`))),
+  // Mark (Hog move in dark, page.mark): its fixtures preset colour, position and beam while dark in the cue before.
+  mark:()=>quiet(command('page.mark',{id:p.id,entries:[e.id],mark:true}).then(()=>toast(`${entryName(e)} is marked: its lights get ready in the dark during the cue before.`))),
+  unmark:()=>quiet(command('page.mark',{id:p.id,entries:[e.id],mark:false}).then(()=>toast(`${entryName(e)} no longer moves in dark.`))),
   timing:()=>entryTiming(p,e),rename:()=>entryRename(p,e),content:()=>editCue(cue.id),
   up:()=>moveEntry(p,e,-1),down:()=>moveEntry(p,e,1),
   duplicate:async()=>{const id=uid('cue'),copy={...structuredClone(cue),id,name:`${cue.name} copy`},next=structuredClone(p),entry={...structuredClone(e),id:uid('entry'),cue:id};if(e.label)entry.label=`${e.label} copy`;delete entry.send;next.cues.splice(idx+1,0,entry);try{await command('cue.save',{cue:copy});await command('page.save',{page:next});toast(`“${copy.name}” added after cue ${idx+1}. Edit it freely: the original is unchanged.`)}catch{}}};
@@ -298,7 +318,7 @@ function renameGroup(g){
  dialog('Rename group',`<div class="inline-form"><input id="groupRename" type="text" maxlength="100" value="${esc(g.name)}" aria-label="Group name"><button id="groupRenameSave" class="primary">Save</button></div>`);
  $('#groupRename').select();const save=async()=>{const name=$('#groupRename').value.trim();if(!name)return toast('Name the group first.');await command('group.edit',{id:g.id,name});$('#dialog').close()};$('#groupRenameSave').onclick=save;$('#groupRename').onkeydown=e=>{if(e.key==='Enter')save()};
 }
-const FAMILY={colorado:'Backlights · COLORado',pendant4:'House lights · RGBW pendant',reveE3:'Face lights · Rêve E-3',q120:'Ceiling grid · Q120',rogue:'Rogue R3 beams',mh7:'MH7 Hybrid',beam7r:'7R Beam',beam200:'200W Beam',unknown:'Unverified'};
+const FAMILY={colorado:'Backlights · COLORado',pendant4:'House lights · RGBW pendant',fogjett:'Vertical fog · Fog Fury Jett',reveE3:'Face lights · Rêve E-3',q120:'Ceiling grid · Q120',rogue:'Rogue R3 beams',mh7:'MH7 Hybrid',beam7r:'7R Beam',beam200:'200W Beam',unknown:'Unverified'};
 function groupEditor(id){
  const g=id?show.groups.find(g=>g.id===id):null;let members=g?[...g.fixtures]:[...selected];
  const fams=Object.entries(FAMILY).map(([p,label])=>[label,show.fixtures.filter(f=>f.profile===p)]).filter(([,list])=>list.length);
@@ -337,7 +357,8 @@ function badges(e,cue){
  const fade=e.fade>0?`<span class="badge" title="Crossfade ${e.fade} s"><span data-icon="fade"></span>${fmtSeconds(e.fade)}</span>`:`<span class="badge" title="Hard cut"><span data-icon="cut"></span>Cut</span>`;
  const follow=e.follow==='auto'?`<span class="badge auto" title="Auto-follow to the next cue"><span data-icon="auto"></span>${fmtSeconds(e.wait!==undefined?e.wait:cue?.duration??0)}</span>`:'';
  const kind=cue?.tracks?.length?`<span class="badge muted" title="Contains effects"><span data-icon="spark"></span></span>`:'';
- return fade+follow+kind;
+ const mark=e.mark?`<span class="badge mark" title="Mark: fixtures this cue uses move to its colour, position and beam while dark during the cue before, so they come up ready"><span data-icon="moon"></span>Mark</span>`:'';
+ return fade+follow+mark+kind;
 }
 function cueListPanel(build){
  const p=page();if(!p)return `<div class="panel-empty">${icon('pages')}<p>Create a page to start a cue list.</p>${build?'<button class="primary" id="emptyNewPage">New page</button>':''}</div>`;
@@ -382,24 +403,28 @@ function openPageMenu(id,x,y){
  const p=show.pages.find(p=>p.id===id);if(!p)return;
  $('#ctxMenu').innerHTML=`<div class="ctx-title">${esc(p.name)}</div>`+ctxItem('open','pages','Open')+ctxItem('go','go','GO first cue',{disabled:!p.cues.length})+'<hr>'+ctxItem('rename','edit','Rename…',{hint:'double-click'})+
   `<div class="ctx-colors" role="group" aria-label="Page colour">${PAGE_COLORS.map(c=>`<button class="dot ${c===p.color?'active':''}" data-ctx-color="${c}" style="background:${c}" aria-label="Colour ${c}"></button>`).join('')}</div>`+
-  ctxItem('duplicate','copy','Duplicate page')+ctxItem('new','plus','New page')+'<hr>'+ctxItem('delete','trash','Delete page',{danger:true});
+  (p.cues.length&&p.cues.every(e=>e.mark)?ctxItem('unmark','moon','Stop marking every cue'):ctxItem('mark','moon','Mark every cue (move in dark)',{disabled:!p.cues.length}))+ctxItem('duplicate','copy','Duplicate page')+ctxItem('new','plus','New page')+'<hr>'+ctxItem('delete','trash','Delete page',{danger:true});
  showCtxMenu(x,y);
  $$('#ctxMenu [data-ctx-color]').forEach(b=>b.onclick=()=>{closeMenu();quiet(savePage({...structuredClone(p),color:b.dataset.ctxColor}))});
  runCtx({open:()=>{pageId=id;store.set('page',id);standby=null;editingEntry=null;side='cues';drawPages();drawSide();paint(runtime)},
   go:()=>{pageId=id;store.set('page',id);drawPages();drawSide();quiet(command('page.go',{id,requestId:uid('ui')}))},
+  mark:()=>quiet(command('page.mark',{id,mark:true}).then(()=>toast(`Every cue on ${p.name} is marked: lights get ready in the dark before each cue.`))),
+  unmark:()=>quiet(command('page.mark',{id,mark:false}).then(()=>toast(`Cues on ${p.name} no longer move in dark.`))),
   rename:()=>renamePage(p),duplicate:()=>duplicatePage(p),new:newPage,delete:()=>deletePage(p)});
 }
 function openEntryMenu(entryId,x,y){
  const p=page(),i=p?.cues.findIndex(e=>e.id===entryId)??-1;if(i<0)return;const e=p.cues[i],cue=cueOf(e),name=entryName(e);
  const running=(runtime?.running??[]).some(r=>r.id===e.cue),previewing=runtime?.preview?.page===p.id&&runtime?.preview?.entry===e.id;
  $('#ctxMenu').innerHTML=`<div class="ctx-title">${esc(name)}</div>`+ctxItem('go','go','GO now')+(running?ctxItem('stop','stop','Stop this cue'):'')+ctxItem('preview','eye',previewing?'Stop preview':'Preview (not live)')+'<hr>'+
-  ctxItem('rename','edit','Rename on this page…')+ctxItem('edit','sliders','Edit cue content…',{disabled:!cue})+ctxItem('duplicate','copy','Duplicate cue',{disabled:!cue})+
+  ctxItem(e.mark?'unmark':'mark','moon',e.mark?'Stop marking (no move in dark)':'Mark: move in dark before this cue')+ctxItem('rename','edit','Rename on this page…')+ctxItem('edit','sliders','Edit cue content…',{disabled:!cue})+ctxItem('duplicate','copy','Duplicate cue',{disabled:!cue})+
   ctxItem('up','up','Move up',{disabled:i===0})+ctxItem('down','down','Move down',{disabled:i===p.cues.length-1})+'<hr>'+ctxItem('remove','trash','Remove from page',{danger:true});
  showCtxMenu(x,y);
  const update=fn=>{const next=structuredClone(p);fn(next,next.cues.findIndex(x=>x.id===e.id));return quiet(savePage(next))};
  runCtx({go:()=>go(e.id),stop:()=>quiet(command('cue.release',{id:e.cue})),preview:()=>previewing?stopPreview():previewCue({page:p.id,entry:e.id}),
   rename:()=>renameDialog('Rename on this page',e.label??'',label=>update((n,k)=>{if(label)n.cues[k].label=label;else delete n.cues[k].label}),cue?.name??''),
   edit:()=>editCue(e.cue),
+  mark:()=>quiet(command('page.mark',{id:p.id,entries:[e.id],mark:true}).then(()=>toast(`${name} is marked: its lights get ready in the dark during the cue before.`))),
+  unmark:()=>quiet(command('page.mark',{id:p.id,entries:[e.id],mark:false}).then(()=>toast(`${name} no longer moves in dark.`))),
   duplicate:async()=>{const id=uid('cue');await command('cue.save',{cue:{...structuredClone(cue),id,name:(cue.name+' copy').slice(0,100)}});await update((n,k)=>n.cues.splice(k+1,0,{...structuredClone(e),id:uid('entry'),cue:id,...(e.label?{label:(e.label+' copy').slice(0,100)}:{})}));toast(`“${cue.name} copy” added below.`)},
   up:()=>update((n,k)=>{[n.cues[k-1],n.cues[k]]=[n.cues[k],n.cues[k-1]]}),down:()=>update((n,k)=>{[n.cues[k+1],n.cues[k]]=[n.cues[k],n.cues[k+1]]}),
   remove:()=>update((n,k)=>{n.cues.splice(k,1);if(editingEntry===e.id)editingEntry=null})});
@@ -568,7 +593,14 @@ function headerHTML(info,override=false){
 const attrRead=(key,value)=>key.startsWith('colorWheel')?`${Math.round(value)} DMX`:key==='pan'||key==='tilt'?String(Math.round(value*255)):Math.round(value*100)+'%';
 const slider=(key,label,ic,value,{min=0,max=1,step=.01,big=false}={})=>{const pos=key==='pan'||key==='tilt',scale=pos?255:1;return `<div class="slider ${big?'big':''}"><span class="slider-icon" data-icon="${ic}" title="${label}"></span><div class="slider-body"><div class="slider-head"><label for="attr-${key}">${label}</label><output data-read="${key}">${attrRead(key,value)}</output></div><input id="attr-${key}" data-attr="${key}" type="range" min="${min*scale}" max="${max*scale}" step="${pos?1:step}" value="${value*scale}"></div></div>`};
 const section=(title,ic,inner,extra='')=>`<section class="prop"><h3><span data-icon="${ic}"></span>${title}${extra}</h3>${inner}</section>`;
-function secIntensity({st}){const v=progOverrides(runtime)[selected[0]]?.intensity??(runtime.master?st.intensity/runtime.master:0);return section('Intensity','sun',slider('intensity','Level','sun',v,{big:true})+`<div class="quick-levels">${[0,25,50,75,100].map(n=>`<button class="pill" data-level="${n/100}">${n?n+'%':'Off'}</button>`).join('')}</div>`)}
+// Fog (vertical foggers, profile fogjett): a Fog level (ch1) of its own, beside Level (LED brightness), plus Flash fog (fog.flash):
+// full fog on the selected foggers until pressed again (turns itself off after 30 s). Live only, never recorded.
+function secIntensity({st,fixtures}){const v=progOverrides(runtime)[selected[0]]?.intensity??(runtime.master?st.intensity/runtime.master:0),fog=fixtures.filter(f=>f.profile==='fogjett'),fogLevel=progOverrides(runtime)[fog[0]?.id]?.fog??runtime.frames.find(x=>x.id===fog[0]?.id)?.fog??0,flashing=fog.some(f=>runtime.fogFlash?.ids.includes(f.id));
+ return section('Intensity','sun',slider('intensity','Level','sun',v,{big:true})+`<div class="quick-levels">${[0,25,50,75,100].map(n=>`<button class="pill" data-level="${n/100}">${n?n+'%':'Off'}</button>`).join('')}</div>`+(fog.length?slider('fog',`Fog · ${fog.length} unit${fog.length===1?'':'s'}`,'haze',fogLevel)+`<button id="fogFlash" class="chip-button wide ${flashing?'active':''}" aria-pressed="${flashing}">${icon('haze')}${flashing?'Flash fog on · press to stop':'Flash fog'}</button><p class="hint">Fog sets the fog amount; Level and Colour set the LEDs. Flash fog gives full fog until pressed again (off by itself after 30 s). Blackout and the grand master stop fog.</p>`:'')+dmxTestHTML(fixtures))}
+// DMX test (dmx.test / dmx.clear): raw values on each channel of the selected fixtures (one type), sent over everything while
+// armed, never saved. For bringing up a fixture whose profile does not respond (Fog Fury Jett, 2026-11-29).
+function dmxTestHTML(fixtures){const profs=[...new Set(fixtures.map(f=>f.profile))],n=profs.length===1?schema.profiles[profs[0]]?.channels??0:0;if(!n||n>24)return '';const cur=runtime.dmxTest?.[fixtures[0].id]??{},on=fixtures.some(f=>runtime.dmxTest?.[f.id]);
+ return `<details class="more dmx-test" ${on?'open':''}><summary>${icon('sliders')}DMX test${on?' · sending':''}</summary><p class="hint">Raw values for channels 1–${n} of ${fixtures.length===1?esc(fixtures[0].id):fixtures.length+' fixtures'}, over everything, while output is armed. Not saved. Leave a box empty to keep what the show sends.</p><div class="dmx-grid">${Array.from({length:n},(_,i)=>`<label class="mini"><span>Ch ${i+1}</span><input type="number" min="0" max="255" step="1" data-dmx-ch="${i+1}" value="${cur[i+1]??''}"></label>`).join('')}</div><div class="dialog-actions"><button class="chip-button" id="dmxClear">Clear</button><button class="chip-button primary" id="dmxSend">Send</button></div></details>`}
 function secColor(info,compact=false){
  const {st,hasMover,moverProfile,washes}=info,wheel=hasMover&&!washes.length&&moverProfile?COLOR_WHEELS[moverProfile]:null;
  // A palette with emitter values (Hog CTB/CTO) shows its tint and a short label, so CTB is not mistaken for white.
@@ -591,10 +623,13 @@ function secBeam(info,compact=false){
  const {has200,has7R}=info,single=has200||has7R,pn=moverProfile?schema.profiles[moverProfile]?.prismNames??{}:{},prisms=[[0,'Single'],[1,pn[1]??(hasMH7?'4-facet':has7R&&!has200?'8-face':has200&&!has7R?'3-face':'Prism 1')],...(single?[]:[[2,pn[2]??(hasMH7?'8-facet':'Prism 2')]]),...(hasMH7||single?[]:[[3,pn[3]??'Both']])];
  html+=`<div class="icon-choices">${prisms.map(([v,label])=>`<button class="choice ${(st.prism??0)===v?'active':''}" data-prism="${v}">${prismIcon(v)}<span>${label}</span></button>`).join('')}</div>`;
  if(!compact)html+=(hasMH7?slider('zoom','Zoom','zoom',st.zoom??.5):'')+slider('focus','Focus','focus',st.focus??.5)+slider('frost','Frost','frost',st.frost??0)+(has200||has7R?slider('goboShake','Gobo shake','twinkle',st.goboShake??0):'')+(hasMH7?`<details class="more"><summary>${icon('info')}MH7 notes</summary><p>Static gobos work in Beam mode; Spot parks the wheel. Frost switches on at 50%. Colors snap to the nearest wheel slot. Preview beams are illustrative.</p></details>`:'');
- if(!compact){const profs=new Set(info.movers.map(f=>f.profile)),pool=(show.beamPresets??[]).map(p=>{const fits=!p.profiles||p.profiles.some(x=>profs.has(x));return `<span class="palette-chip"><button class="pool-button ${fits?'':'dim'}" data-beam-preset="${esc(p.id)}" ${fits?'':'disabled'} title="${esc(p.profiles?'For '+p.profiles.map(x=>schema.profiles[x]?.name??x).join(', '):'Any fixture')}">${icon('beam')}<span>${esc(p.name)}</span></button>${mode==='build'?`<button class="x" data-delete-beam="${esc(p.id)}" aria-label="Delete ${esc(p.name)}">×</button>`:''}</span>`}).join('');
-  html+=`<label class="field-label">Beam presets</label><div class="pool">${pool||'<p class="hint">No beam presets yet. Set prism, focus and frost, then save them here.</p>'}</div><div class="inline-form"><input id="beamName" type="text" placeholder="e.g. Soft · 5-face" aria-label="Beam preset name"><button id="captureBeam" class="chip-button"><span data-icon="save"></span>Save beam</button></div>`}
+ if(!compact)html+=beamPool(info);
  return section('Beam','beam',html);
 }
+// Beam presets (beam.capture / beam.apply): the Build Beam tab, and the Beam tab of the Position | Beam preset pool in the
+// Show-mode Look panel (operator 2026-11-28: "a tab, same as position | beam").
+function beamPool(info,label=true){const profs=new Set(info.movers.map(f=>f.profile)),pool=(show.beamPresets??[]).map(p=>{const fits=!p.profiles||p.profiles.some(x=>profs.has(x));return `<span class="palette-chip"><button class="pool-button ${fits?'':'dim'}" data-beam-preset="${esc(p.id)}" ${fits?'':'disabled'} title="${esc(p.profiles?'For '+p.profiles.map(x=>schema.profiles[x]?.name??x).join(', '):'Any fixture')}">${icon('beam')}<span>${esc(p.name)}</span></button>${mode==='build'?`<button class="x" data-delete-beam="${esc(p.id)}" aria-label="Delete ${esc(p.name)}">×</button>`:''}</span>`}).join('');
+ return `${label?'<label class="field-label">Beam presets</label>':''}<div class="pool">${pool||'<p class="hint">No beam presets yet. Set prism, focus and frost, then save them here.</p>'}</div><div class="inline-form"><input id="beamName" type="text" placeholder="Beam name" aria-label="Beam preset name"><button id="captureBeam" class="chip-button"><span data-icon="save"></span>Save for ${info.movers.length}</button></div>`}
 function prismIcon(v){const dots=v===0?[[12,12]]:v===1?[[8,8],[16,8],[8,16],[16,16]]:v===2?Array.from({length:8},(_,i)=>[12+6*Math.cos(i*Math.PI/4),12+6*Math.sin(i*Math.PI/4)]):[[12,12],...Array.from({length:6},(_,i)=>[12+7*Math.cos(i*Math.PI/3),12+7*Math.sin(i*Math.PI/3)])];return `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${dots.map(([x,y])=>`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${v===0?4:2}" fill="currentColor"/>`).join('')}</svg>`}
 function secLamp({lampFixtures}){
  if(!lampFixtures.length)return '';const armed=runtime.output.armed;
@@ -605,7 +640,8 @@ function moverTargets(){return selected.map(id=>{const f=fixture(id),p=runtime.f
 function secPosition(info,full){
  const {st,one}=info,c=one?.calibration;
  const pool=show.points.map(p=>{const has=selected.some(id=>p.positions[id]);return `<span class="palette-chip"><button class="pool-button ${has?'':'dim'}" data-point="${esc(p.id)}" ${has?'':'disabled'} title="${Object.keys(p.positions).length} fixtures">${icon('target')}<span>${esc(p.name)}</span></button>${mode==='build'?`<button class="x" data-delete-point="${esc(p.id)}" aria-label="Delete ${esc(p.name)}">×</button>`:''}</span>`}).join('');
- let html=`<div class="pool">${pool||'<p class="hint">No saved positions yet.</p>'}</div><div class="inline-form"><input id="pointName" type="text" placeholder="Position name" aria-label="Position name"><button id="capturePoint" class="chip-button"><span data-icon="save"></span>Save for ${info.movers.length}</button></div><button id="setHome" class="chip-button wide" title="Make where these heads point now their home position, replacing the old home"><span data-icon="target"></span>Set current position as home (${info.movers.length})</button>`;
+ const tabs=!full,beamTab=tabs&&presetPool==='beam';
+ let html=(tabs?`<div class="seg-row"><div class="segmented wide"><button data-preset-pool="position" class="${beamTab?'':'active'}"><span data-icon="target"></span>Position</button><button data-preset-pool="beam" class="${beamTab?'active':''}"><span data-icon="beam"></span>Beam</button></div></div>`:'')+(beamTab?beamPool(info,false):`<div class="pool">${pool||'<p class="hint">No saved positions yet.</p>'}</div><div class="inline-form"><input id="pointName" type="text" placeholder="Position name" aria-label="Position name"><button id="capturePoint" class="chip-button"><span data-icon="save"></span>Save for ${info.movers.length}</button></div>`)+`<button id="setHome" class="chip-button wide" title="Make where these heads point now their home position, replacing the old home"><span data-icon="target"></span>Set current position as home (${info.movers.length})</button>`;
  html+=`<div class="seg-row"><div class="segmented"><button data-position-mode="joystick" class="${positionMode==='joystick'?'active':''}"><span data-icon="joystick"></span>Joystick</button><button data-position-mode="sliders" class="${positionMode==='sliders'?'active':''}"><span data-icon="sliders"></span>Fine</button></div>${positionMode==='joystick'?`${runtime.joystick?`<span class="usb-stick" title="USB joystick: the stick steers the selected moving heads. Buttons 3/4 select the next/previous head, 6/1/5 set Fine/Normal/Fast.">${icon('joystick')}${esc(runtime.joystick.name)} · ${esc({fine:'Fine',normal:'Normal',fast:'Fast'}[runtime.joystick.speed]??'Normal')}</span>`:''}<div class="segmented small">${[['.025','Fine'],['.1','Normal'],['.25','Fast']].map(([v,l])=>`<button data-joy-speed="${v}" class="${String(joystickSpeed)===v.replace(/^\./,'0.')||joystickSpeed===+v?'active':''}">${l}</button>`).join('')}</div>`:''}</div>`;
  html+=positionMode==='joystick'?`<div id="joystick" class="joystick" tabindex="0" role="group" aria-label="Pan and tilt joystick. Hold and drag, or hold arrow keys."><span class="joy-up">${icon('up')}</span><span class="joy-down">${icon('down')}</span><span class="joy-left">${icon('left')}</span><span class="joy-right">${icon('right')}</span><span class="joystick-knob"></span></div>`
   :slider('pan','Pan','orbit',st.pan,{min:c?.panRange[0]??0,max:c?.panRange[1]??1,step:.0001})+slider('tilt','Tilt','up',st.tilt,{min:c?.tiltRange[0]??0,max:c?.tiltRange[1]??1,step:.0001});
@@ -664,6 +700,9 @@ function bindProgrammer(){
  const moverIds=info.movers.map(f=>f.id);
  $$('[data-optical]').forEach(b=>b.onclick=()=>quiet(command('fixture.set',{ids:info.fixtures.filter(f=>f.profile==='mh7').map(f=>f.id),values:{opticalMode:b.dataset.optical}}).then(drawSide)));
  $$('[data-gobo]').forEach(b=>b.onclick=()=>quiet(command('fixture.set',{ids:moverIds,values:{gobo:+b.dataset.gobo}}).then(drawSide)));
+ if($('#dmxSend'))$('#dmxSend').onclick=async()=>{const channels=Object.fromEntries($$('[data-dmx-ch]').filter(i=>i.value!=='').map(i=>[i.dataset.dmxCh,Math.max(0,Math.min(255,Math.round(+i.value)))]));if(!Object.keys(channels).length)return toast('Type a value in at least one channel.');try{for(const id of selected)await command('dmx.test',{id,channels});toast(runtime.output.armed?`DMX test sent to ${selected.length} fixture${selected.length===1?'':'s'}.`:'Saved for the test, but output is off: nothing is sent.')}catch{}};
+ if($('#dmxClear'))$('#dmxClear').onclick=async()=>{try{for(const id of selected)await command('dmx.clear',{id});$$('[data-dmx-ch]').forEach(i=>i.value='');toast('DMX test cleared.')}catch{}};
+ if($('#fogFlash'))$('#fogFlash').onclick=()=>{const ids=selected.filter(id=>fixture(id)?.profile==='fogjett'),on=!ids.some(id=>runtime.fogFlash?.ids.includes(id));if(ids.length)quiet(command('fog.flash',on?{on,ids}:{on:false}).then(drawSide))};
  $$('[data-prism]').forEach(b=>b.onclick=()=>quiet(command('fixture.set',{ids:moverIds,values:{prism:+b.dataset.prism}}).then(drawSide)));
  if($('#setHome'))$('#setHome').onclick=()=>{const ids=info.movers.map(f=>f.id);if(!ids.length)return;confirmDialog('Set home',`Make where ${ids.length} head${ids.length===1?'':'s'} point now their home position? This replaces the old home.`,'Set home',()=>command('calibration.home',{ids}).then(r=>toast(`Home set for ${r.created?.homes?.length??ids.length} head${ids.length===1?'':'s'}`)))};
  $$('[data-lamp]').forEach(b=>b.onclick=()=>quiet(command('fixture.lamp',{ids:info.lampFixtures.map(f=>f.id),action:b.dataset.lamp}).then(()=>toast('Lamp command sent for 5 seconds — check the actual lamps.'))));
@@ -674,6 +713,7 @@ function bindProgrammer(){
  $$('[data-delete-point]').forEach(b=>b.onclick=()=>quiet(command('point.delete',{id:b.dataset.deletePoint}).then(()=>undoToast('Position deleted.'))));
  if($('#capturePoint'))$('#capturePoint').onclick=async()=>{const name=$('#pointName').value.trim();if(!name)return toast('Name this position first.');if(!moverIds.length)return toast('Select moving heads first.');await command('point.save',{id:uid('point'),name,fixtures:moverIds});toast(`“${name}” saved for ${moverIds.length} heads.`)};
  $$('[data-position-mode]').forEach(b=>b.onclick=()=>{positionMode=b.dataset.positionMode;drawSide()});
+ $$('[data-preset-pool]').forEach(b=>b.onclick=()=>{presetPool=b.dataset.presetPool;store.set('presetPool',presetPool);drawSide()});
  $$('[data-joy-speed]').forEach(b=>b.onclick=()=>{joystickSpeed=+b.dataset.joySpeed;drawSide()});
  if($('#joystick'))destroyJoystick=mountJoystick($('#joystick'),{getSpeed:()=>joystickSpeed,getTargets:moverTargets,onMove:(id,position)=>liveFixture([id],position)});
  const one=info.one;
@@ -1090,7 +1130,6 @@ async function openDialog(){
   fillIcons($('#openList'));$('#openGo').disabled=!chosen;
   $$('[data-open]').forEach(b=>{b.onclick=()=>{chosen=b.dataset.open;draw()};b.ondblclick=()=>{chosen=b.dataset.open;open()}})};
  const open=async()=>{if(!chosen)return;const name=chosen,f=runtime.showFile,run=async discard=>{await command('show.open',{name,...(discard?{discard}:{})});cancelAlignment();selected=[];group=null;standby=null;editingEntry=null;libCue=null;closeMasterPop();drawAll();$('#dialog').close();toast(`Opened “${name}”. Output remains disarmed.`)};
-  if(runtime.output.armed)return toast('Turn output off before opening another show.');
   // Like any document app: unsaved changes ask first, with Save offered when the show already has a file.
   if(f.dirty){dialog(`Open “${name}”?`,`<p>${f.name?`“${esc(f.name)}” has unsaved changes.`:'The current show has not been saved to a file. Cancel and use Save show as… to keep it.'} Opening replaces it; a copy stays in Settings → Show versions.</p><div class="dialog-actions"><button class="ghost-button" id="openNo">Cancel</button><button class="ghost-button danger" id="openDiscard">Don't save</button>${f.name?'<button class="primary" id="openSave"><span data-icon="save"></span>Save and open</button>':''}</div>`);
    $('#openNo').onclick=()=>$('#dialog').close();$('#openDiscard').onclick=()=>quiet(run(true));if($('#openSave'))$('#openSave').onclick=()=>quiet(command('show.save',{}).then(()=>run(false)));return}
@@ -1133,7 +1172,7 @@ function wireOutputSection(){
  paintCards();$('#outSource').onchange=e=>{e.target.dataset.chosen=e.target.value};$('#outTarget').oninput=paintCards;paintOutputState();paintChecks(lastCheck&&lastCheck.target===show.settings.target?lastCheck:null);
  const addr=()=>{const target=$('#outTarget').value.trim(),adapter=$('#outSource').value,card=adapter==='auto'?cardFor(target):runtime.output.interfaces.find(i=>i.name===adapter);return {adapter,target,source:card?.address??show.settings.source}};
  $('#outCheck').onclick=async e=>{const b=e.currentTarget;b.disabled=true;$('#outSteps').innerHTML=`<li class="muted"><span>Checking ${esc(addr().target)}…</span></li>`;try{lastCheck=await command('output.check',addr());paintChecks(lastCheck)}catch{$('#outSteps').innerHTML=''}finally{if(b.isConnected)b.disabled=false}};
- $('#outSave').onclick=async()=>{if(runtime.output.armed)return toast('Disarm output before changing addresses.');try{await command('output.configure',{...addr(),mappings:show.settings.mappings});toast('Addresses saved.')}catch{}};
+ $('#outSave').onclick=async()=>{const a=addr();try{await command('output.configure',{...a,mappings:show.settings.mappings});toast(runtime.output.armed?`Output now sending to ${a.target}.`:'Addresses saved.')}catch{}};
  $('#outMore').onclick=connection;
 }
 // Running cues (cue.pause / cue.release, docs/CUE-PLAYBACK.md) live on their own cue-list rows: while a cue runs, its
@@ -1297,7 +1336,7 @@ function settingsDialog(){
 }
 // Patch sheet (like a Hog fixture window), read from patch.report — the same readback agents get.
 let patchTimer,patchOpen=new Set();
-const FAMILY_COLOR={colorado:'#a78bfa',pendant4:'#94a3b8',reveE3:'#fde68a',q120:'#f2c27c',rogue:'#7fd3dc',mh7:'#ee8fc8',beam7r:'#9cc7ff',beam200:'#c084fc',unknown:'#5f7387'};
+const FAMILY_COLOR={colorado:'#a78bfa',pendant4:'#94a3b8',fogjett:'#cbd5e1',reveE3:'#fde68a',q120:'#f2c27c',rogue:'#7fd3dc',mh7:'#ee8fc8',beam7r:'#9cc7ff',beam200:'#c084fc',unknown:'#5f7387'};
 const PATCH_STATE={output:['Output','ok'],ready:['Ready','ok'],unrouted:['No route','warn'],unverified:['Unverified','muted'],disabled:['Disabled','muted']};
 async function patchSheet(){
  dialog('Patch',`<div id="patchNet" class="patch-net"></div><div id="patchUniverses" class="universe-cards"></div><div id="patchIssues"></div><div class="patch-tools"><input id="patchSearch" type="text" placeholder="Search ID, name or type" aria-label="Search patch"><label class="check"><input id="patchAll" type="checkbox">Show disabled & unverified</label></div><div id="patchBody" class="patch-body"></div><p class="hint" id="patchNote"></p>`);
@@ -1476,7 +1515,7 @@ function paint(r){
  $$('[data-preview-entry]').forEach(b=>b.classList.toggle('active',!!r.preview&&r.preview.page===p?.id&&r.preview.entry===b.dataset.previewEntry));
  const state=progFrames(r).find(f=>f.id===selected[0]);
  if(state)for(const el of $$('[data-attr]')){if(document.activeElement===el||performance.now()-(+el.dataset.editedAt||0)<180)continue;const k=el.dataset.attr,f=fixture(selected[0]),wheel=k.startsWith('colorWheel')&&f&&WHEEL.includes(f.profile)?fixtureWheel(f,state):null,v=progOverrides(r)[selected[0]]?.[k]??(k==='intensity'?(r.master?state.intensity/r.master:0):wheel?(k==='colorWheel'?wheel.value:wheel.secondary):state[k]);if(typeof v!=='number')continue;el.value=v*(['pan','tilt'].includes(k)?255:1);setText($(`[data-read="${k}"]`),attrRead(k,v))}
- const pending=selected.filter(id=>r.lampCommands?.[id]);$$('[data-lamp]').forEach(b=>b.disabled=!r.output.armed||pending.length>0);if($('#lampStatus'))setText($('#lampStatus'),pending.length?`Sending ${r.lampCommands[pending[0]].action} · ${Math.ceil(r.lampCommands[pending[0]].remaining)}s`:r.output.armed?'Applies to selected MH7s':'Arm output to control lamps');
+ const pending=selected.filter(id=>r.lampCommands?.[id]&&!r.lampCommands[id].held),held=selected.filter(id=>r.lampCommands?.[id]?.held);$$('[data-lamp]').forEach(b=>b.disabled=!r.output.armed||pending.length>0);if($('#lampStatus'))setText($('#lampStatus'),pending.length?`Sending ${r.lampCommands[pending[0]].action} · ${Math.ceil(r.lampCommands[pending[0]].remaining)}s`:held.length?`Holding ${r.lampCommands[held[0]].action} on ${held.length===1?held[0]:held.length+' heads'} until the next lamp command`:r.output.armed?'Applies to selected MH7s':'Arm output to control lamps');
  syncPopout();
  if(show&&r.revision!==rev)quiet(refresh());
 }

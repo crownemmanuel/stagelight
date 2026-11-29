@@ -45,3 +45,8 @@ Operator confirmed left-to-right: **705, 707, 708, 706**. These occupy X -5, -2,
 
 ## Floor mounting in the preview
 Low-mounted MH7s (saved placement Y < 2m) render upright with the base below the head. Their uncalibrated preview orientation is flipped 180° around the stage Z axis relative to hanging heads; saved aim alignments take precedence. This is visualization only: DMX pan/tilt and invert flags are unchanged. Agents see/control mounting placement through fixture.place and show/status. After visually matching the mounting, use saved axis calibration if real/virtual travel still differs.
+
+## Lamp control (ch21) — matched to the Hog, 2026-11-29
+
+The operator photographed the Hog's DMX output for universe 6 before and after pressing Strike on MH7 707 (patch 6:43): only address 63 (its ch21) changed, from 0 to **40**. StageLight's strike now sends 40 on ch21 and holds it, as the Hog does, until the next lamp command (douse) or until output is disarmed (`lampControl` in `engine/model.mjs`); it used to send 50, which did not strike the lamps. Douse stays 70 until the Hog's douse value is read the same way.
+

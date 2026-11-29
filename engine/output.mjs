@@ -13,6 +13,14 @@ export class Output{
  async arm(config){validateNetwork(config);if(this.socket||this.armed)throw Error('Output already active');const use=this.follow(config);if(!use)throw Error(`Source ${config.source} is not present on this Mac, and no adapter is on the subnet of ${config.target}`);
   this.socket=await this.open(use);this.config=use;this.armed=true;this.recovering=false;this.failingSince=null;this.reopenAt=null;this.stats.lastError=null;this.stats.armedAt=new Date().toISOString();this.log('Physical output armed');
  }
+ // Switch an armed output to new addresses (output.configure whileArmed): the new socket is opened first, so a
+ // refused address leaves the old one in place; on success it replaces the old socket and any reopen loop stops.
+ async retarget(config){validateNetwork(config);if(!this.armed)return;const use=this.follow(config);if(!use)throw Error(`Source ${config.source} is not present on this Mac, and no adapter is on the subnet of ${config.target}`);
+  // Same source and a working socket: only the destination changes, so keep the socket (a second bind would be refused).
+  const keep=this.socket&&!this.recovering&&use.source===this.config?.source;
+  const socket=keep?this.socket:await this.open(use);if(!this.armed){if(!keep)try{socket.close()}catch{}return}clearTimeout(this.retry);this.retry=null;const old=this.socket;this.socket=socket;this.config=use;if(old!==socket)try{old?.close()}catch{}
+  this.recovering=false;this.failingSince=null;this.reopenAt=null;this.lastWarn=-Infinity;this.stats.lastError=null;this.log(`Art-Net output now sending to ${use.target} from ${use.source} (changed while armed)`);
+ }
  // A failure is logged when it starts and then at most every 10 s, so a dead link cannot flood the audit log.
  note(message){this.stats.lastError=message;this.stats.sendErrors++;const now=this.now();this.failingSince??=now;this.reopenAt??=now+this.reopenAfterMs;if(now-this.lastWarn>=10000){this.lastWarn=now;this.log(`Art-Net send failing: ${message} · output stays armed and keeps trying`)}}
  send(universes){if(!this.armed||!this.socket)return;const seq=this.sequence=this.sequence%255+1,socket=this.socket;

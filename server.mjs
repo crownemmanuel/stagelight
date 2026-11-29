@@ -131,7 +131,7 @@ const server=http.createServer(async(req,res)=>{
  }catch(e){
   if(res.headersSent){res.destroy();return}
   if(e.status===413)return json(res,413,{error:e.message});
-  json(res,400,{error:e.message});
+  json(res,400,{error:e.message,...(e.blocked?{blocked:e.blocked}:{})});
  }
 });
 // Show-control network: one UDP socket receives triggers and sends to targets, so replies come from our listen port.
