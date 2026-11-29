@@ -1071,3 +1071,4 @@ body{grid-template-columns:minmax(0,1fr)}
 
 .dmx-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:6px 0}
 .dmx-grid input{width:100%}
+.remote-key{margin:10px 0}.remote-key code{display:block;padding:8px 10px;border-radius:var(--r);background:var(--card2);border:1px solid var(--line);font-size:12px;word-break:break-all;user-select:all}

@@ -113,7 +113,7 @@ npm test           # engine tests, offline
 npm run mcp        # MCP stdio server (the engine must be running)
 ```
 
-Desktop app: `pnpm install`, then `pnpm tauri dev` (needs Rust). Ports: HTTP 1460 (loopback only), OSC 1461 (loopback, or allow-listed devices on the show network), Art-Net 6454 only while armed. `LIGHTS_PORT`, `LIGHTS_OSC_PORT` and `LIGHTS_DATA_DIR` run a second copy beside a show without touching it.
+Desktop app: `pnpm install`, then `pnpm tauri dev` (needs Rust). Ports: HTTP 1460 (loopback only), OSC 1461 (loopback, or allow-listed devices on the show network), remote access 1462 (off by default; allow-listed computers with the key, docs/REMOTE-ACCESS.md), Art-Net 6454 only while armed. `LIGHTS_PORT`, `LIGHTS_OSC_PORT` and `LIGHTS_DATA_DIR` run a second copy beside a show without touching it.
 
 Agents working on this repository: start with [AGENTS.md](AGENTS.md). Every user-facing capability must also be reachable through MCP.
 

@@ -16,6 +16,8 @@ import {RuntimeStream} from './engine/stream.mjs';
 import {watchDesk} from './engine/desk-build.mjs';
 import {WallLink} from './engine/wall.mjs';
 import {refuse} from './engine/ws.mjs';
+import {RemoteAccess} from './engine/remote.mjs';
+import {briefReply} from './mcp/brief.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.LIGHTS_PORT??1460);
 const dataDir=process.env.LIGHTS_DATA_DIR??path.join(root,'data');
@@ -192,6 +194,27 @@ if(wallPort!=='off'&&Number.isInteger(Number(wallPort))){
  const lan=a=>{const cfg=engine.show.settings.osc??{},ip=a.replace(/^::ffff:/,'');return cfg.bind==='lan'&&!!(cfg.allow?.includes('*')||cfg.allow?.includes(ip))};
  wall=new WallLink({port:Number(wallPort),version,dataDir,armed:()=>engine.output.armed,allowed:lan,log:m=>engine.log(m),onLive:on=>{engine.afterTick=on?pumpDelta:null},onSource:info=>{engine.wallSource=info}});engine.wall=wall;
 }
+// Remote access (docs/REMOTE-ACCESS.md): off by default. When the operator turns it on, a second listener (port 1462, or
+// LIGHTS_REMOTE_PORT) admits allowlisted addresses that send the remote access key (engine/remote.mjs), and answers only
+// these: no desk, no session token, no event stream, no media. Commands go through the same queue with {remote:{ip}},
+// so the engine refuses what only a person at this Mac may do and logs each with its address. Replies carry the brief
+// runtime an MCP client uses, not every fixture's frame.
+const remoteRoute=async(req,res,{ip})=>{
+ try{
+  const url=new URL(req.url,'http://remote'),remote={ip};
+  if(req.method==='GET'&&url.pathname==='/api/session')return json(res,200,{version,build,remote:true});
+  if(req.method==='GET'&&url.pathname==='/api/schema')return json(res,200,await engine.command('schema',{},{remote}));
+  if(req.method==='POST'&&url.pathname==='/api/command'){
+   const body=await readBody(req);let parsed;try{parsed=JSON.parse(body)}catch{return json(res,400,{error:'The request body is not valid JSON'})}
+   const {command,args={}}=parsed??{};
+   const result=typeof command==='string'&&command.startsWith('assistant.')?await engine.command(command,args,{remote}):await execute(command,args,{remote});
+   return json(res,200,briefReply(command,result));
+  }
+  return json(res,404,{error:'Not found: remote access answers POST /api/command, GET /api/schema and GET /api/session'});
+ }catch(e){if(res.headersSent){res.destroy();return}json(res,e.status===413?413:400,{error:e.message,...(e.blocked?{blocked:e.blocked}:{})})}
+};
+const remotePort=process.env.LIGHTS_REMOTE_PORT?Number(process.env.LIGHTS_REMOTE_PORT):null;
+const remoteAccess=new RemoteAccess({dataDir,portOverride:Number.isInteger(remotePort)&&remotePort>0?remotePort:null,log:m=>engine.log(m),route:remoteRoute});engine.remote=remoteAccess;
 server.on('upgrade',(req,socket,head)=>{
  try{
   if(![`localhost:${port}`,`127.0.0.1:${port}`].includes(req.headers.host))return refuse(socket,'403 Forbidden','Local host only');
@@ -200,8 +223,8 @@ server.on('upgrade',(req,socket,head)=>{
   wall.view(req,socket,head);
  }catch(e){report('Wall video view',e);try{socket.destroy()}catch{}}
 });
-server.on('error',e=>{console.error(e.message);process.exitCode=1;try{osc?.close()}catch{}try{wall?.close()}catch{}clearInterval(streamTimer);Promise.resolve().then(()=>engine.close()).catch(err=>console.error(err.message)).finally(()=>process.exit(1))});
-server.listen(port,'127.0.0.1',()=>{engine.start();wall?.listen().then(w=>{if(w.listening)console.log(`Wall video ingest ws://0.0.0.0:${w.port}/wall/in`)});console.log(`LIGHTS_READY http://127.0.0.1:${port} · preview only · data ${dataDir}`)});
+server.on('error',e=>{console.error(e.message);process.exitCode=1;try{osc?.close()}catch{}remoteAccess.close().catch(()=>{});try{wall?.close()}catch{}clearInterval(streamTimer);Promise.resolve().then(()=>engine.close()).catch(err=>console.error(err.message)).finally(()=>process.exit(1))});
+server.listen(port,'127.0.0.1',()=>{engine.start();wall?.listen().then(w=>{if(w.listening)console.log(`Wall video ingest ws://0.0.0.0:${w.port}/wall/in`)});remoteAccess.apply().then(()=>{if(remoteAccess.listening)console.log(`Remote access http://${remoteAccess.config.bind}:${remoteAccess.port} (key and allowlist required)`)}).catch(e=>engine.log('Remote access: '+e.message));console.log(`LIGHTS_READY http://127.0.0.1:${port} · preview only · data ${dataDir}`)});
 listenOSC(engine.show.settings.osc);
 // 10 Hz runtime stream. A settled look repeats the same payload, so unchanged frames are not re-sent: idle desks then parse and paint nothing.
 // The tick counter alone does not count as a change; it is read from the diagnostics dialog when something else moves.
@@ -210,5 +233,5 @@ let lastStream='';const streamTimer=setInterval(()=>{try{if(!clients.size&&!delt
  if(deltaClients.size&&!engine.afterTick){const m=stream.next(runtime);if(m)write(deltaClients,'data: '+JSON.stringify(m)+'\n\n')}
  if(clients.size){const key=JSON.stringify(runtime,(k,v)=>k==='tickCount'||k==='at'?undefined:v);if(key!==lastStream){lastStream=key;write(clients,'data: '+JSON.stringify(runtime)+'\n\n')}}}catch(e){engine.log('Runtime stream: '+e.message)}},100);
 let quitting=false;
-async function shutdown(){if(quitting)return;quitting=true;clearInterval(streamTimer);desk.stop();engine.afterTick=null;try{wall?.close()}catch{}setTimeout(()=>process.exit(0),3000).unref();try{await engine.close()}catch(e){console.error('Shutdown: '+e.message)}for(const c of [...clients,...deltaClients])c.end();try{osc?.close()}catch{}server.close(()=>process.exit(0));setTimeout(()=>process.exit(0),2000).unref()}
+async function shutdown(){if(quitting)return;quitting=true;clearInterval(streamTimer);desk.stop();engine.afterTick=null;try{wall?.close()}catch{}remoteAccess.close().catch(()=>{});setTimeout(()=>process.exit(0),3000).unref();try{await engine.close()}catch(e){console.error('Shutdown: '+e.message)}for(const c of [...clients,...deltaClients])c.end();try{osc?.close()}catch{}server.close(()=>process.exit(0));setTimeout(()=>process.exit(0),2000).unref()}
 process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);
