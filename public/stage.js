@@ -8,6 +8,7 @@ import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 // with 56 lights ran at ~12 fps; the pool keeps the shader constant and small. Geometry is shared, colours are
 // resolved once per engine frame (10 Hz) rather than per drawn frame, idle frames are not redrawn, and the render
 // resolution steps down when frames run long so the desk stays smooth in a show.
+const TETRA=new Set(['tetra3','tetra12','tetraBar','tetraBarZone']);
 const LIGHT_BUDGET=12,LIGHT_SWAP_MARGIN=.15,MAX_PIXEL_RATIO=1.7,MIN_PIXEL_RATIO=1;
 const DOWN=new THREE.Vector3(0,-1,0),WHITE=new THREE.Color(0xffffff);
 const _fogTint=new THREE.Color(),_fogLed=new THREE.Color(),_up=new THREE.Vector3(0,1,0),_fogDown=new THREE.Vector3(0,-1,0);
@@ -119,6 +120,10 @@ export class Stage{
   if(f.profile==='reveE3'){housing.scale.set(.35,.35,.35);barrel.geometry=this.geometry('barrelReve',()=>new THREE.CylinderGeometry(.075,.09,.5,16));barrel.position.y=-.27;
    const reflector=new THREE.Mesh(this.geometry('reflector',()=>new THREE.SphereGeometry(.17,16,12)),headMaterial);reflector.scale.set(1,.8,1);reflector.position.y=.05;head.add(reflector);reflector.userData.id=f.id;this.targets.push(reflector);
    const yoke=new THREE.Mesh(this.geometry('yoke',()=>new THREE.TorusGeometry(.22,.018,6,16,Math.PI)),bodyMaterial);yoke.rotation.z=Math.PI;yoke.position.y=.05;head.add(yoke);lens.geometry=this.geometry('lensReve',()=>new THREE.CylinderGeometry(.07,.07,.02,16));lens.position.y=-.53}
+  // Venue Tetra 12: compact RGBA par on a yoke. Tetra Bar: a 1 m bar (6ch, whole bar) or one 25 cm zone of it (24ch mode, tetraBarZone),
+  // so four zones patched side by side read as one bar. Both aim like the Colorados (saved aim point, else down and forward).
+  if(f.profile==='tetra12'||f.profile==='tetra3'){housing.scale.set(.45,.45,.45);barrel.geometry=this.geometry('barrelTetra',()=>new THREE.CylinderGeometry(.1,.1,.1,16));barrel.position.y=.02;lens.geometry=this.geometry('lensTetra',()=>new THREE.CylinderGeometry(.09,.09,.015,16));lens.position.y=-.04}
+  if(f.profile==='tetraBar'||f.profile==='tetraBarZone'){const w=f.profile==='tetraBar'?1:.25;housing.scale.set(w/.4,.2,.18);barrel.geometry=this.geometry('barrelBar'+w,()=>new THREE.BoxGeometry(w*.96,.06,.06));barrel.position.y=.08;lens.geometry=this.geometry('lensBar'+w,()=>new THREE.BoxGeometry(w*.92,.012,.05));lens.position.y=.04}
   // Fog Fury Jett: a floor box, no head and no beam.
   if(f.profile==='fogjett'){housing.scale.set(.45,.3,.35);housing.position.y=.15;head.visible=false}
   // House pendant: ceiling canopy, drop cord and a short cylindrical shade pointing straight down.
@@ -220,9 +225,9 @@ export class Stage{
    const angles=aligning?this.alignmentPreview.virtual:aimAngles(n.f,cur.pan,cur.tilt);
    const direction=_direction.fromArray(aimDirection(...angles)).normalize();
    if(n.f.profile==='q120'||n.f.profile==='pendant4'||n.f.id.startsWith('grid-pending-'))direction.set(0,-1,0);
-   if(n.f.profile==='colorado'||n.f.profile==='reveE3'){if(n.f.aim)direction.copy(_aim.fromArray(n.f.aim)).sub(origin).normalize();else direction.set(0,-.92,n.f.profile==='reveE3'?-.4:.4).normalize()}
+   if(n.f.profile==='colorado'||n.f.profile==='reveE3'||TETRA.has(n.f.profile)){if(n.f.aim)direction.copy(_aim.fromArray(n.f.aim)).sub(origin).normalize();else direction.set(0,-.92,n.f.profile==='reveE3'?-.4:.4).normalize()}
    n.head.quaternion.setFromUnitVectors(DOWN,direction);origin.addScaledVector(direction,.2);n.lens.material.color.copy(color).multiplyScalar(.015+intensity*.985);
-   const length=direction.y<-.04?Math.min(25,origin.y/-direction.y):16;const radius=n.f.profile==='q120'?length*Math.tan(Math.PI/9):n.f.profile==='reveE3'?length*Math.tan(9.5*Math.PI/180):n.f.profile==='pendant4'?length*Math.tan(Math.PI/6):(n.f.profile==='colorado'?.65:.12)+cur.zoom*(n.f.profile==='colorado'?.8:n.f.profile==='mh7'?(cur.opticalMode==='beam'?.3:.55):0)+cur.frost*.9;
+   const length=direction.y<-.04?Math.min(25,origin.y/-direction.y):16;const radius=n.f.profile==='q120'?length*Math.tan(Math.PI/9):n.f.profile==='reveE3'?length*Math.tan(9.5*Math.PI/180):TETRA.has(n.f.profile)?length*Math.tan(7.5*Math.PI/180):n.f.profile==='pendant4'?length*Math.tan(Math.PI/6):(n.f.profile==='colorado'?.65:.12)+cur.zoom*(n.f.profile==='colorado'?.8:n.f.profile==='mh7'?(cur.opticalMode==='beam'?.3:.55):0)+cur.frost*.9;
    const count=cur.prism?(n.f.profile==='beam200'?3:5):1,shown=intensity>.001&&this.haze>.001;if(count>1&&shown)moving=true;
    while(shown&&n.beams.length<count)n.beams.push(this.beam());
    n.beams.forEach((beam,k)=>{beam.visible=k<count&&shown;if(!beam.visible)return;const angle=k*Math.PI*.5+now*.00008;const d=_d.copy(direction);if(count>1&&k){d.x+=Math.sin(angle)*.11;d.z+=Math.cos(angle)*.11;d.normalize()}beam.position.copy(origin);beam.quaternion.setFromUnitVectors(DOWN,d);beam.scale.set(radius,length,radius);this.paintBands(beam,bands,n.bandKey,color);beam.material.opacity=intensity*this.haze*(n.f.profile==='colorado'||n.f.profile==='q120'?.14:n.f.profile==='reveE3'?.07:n.f.profile==='pendant4'?.05:.24)/(count>1?1.5:1)});

@@ -320,7 +320,7 @@ function renameGroup(g){
  dialog('Rename group',`<div class="inline-form"><input id="groupRename" type="text" maxlength="100" value="${esc(g.name)}" aria-label="Group name"><button id="groupRenameSave" class="primary">Save</button></div>`);
  $('#groupRename').select();const save=async()=>{const name=$('#groupRename').value.trim();if(!name)return toast('Name the group first.');await command('group.edit',{id:g.id,name});$('#dialog').close()};$('#groupRenameSave').onclick=save;$('#groupRename').onkeydown=e=>{if(e.key==='Enter')save()};
 }
-const FAMILY={colorado:'Backlights · COLORado',pendant4:'House lights · RGBW pendant',fogjett:'Vertical fog · Fog Fury Jett',reveE3:'Face lights · Rêve E-3',q120:'Ceiling grid · Q120',rogue:'Rogue R3 beams',mh7:'MH7 Hybrid',beam7r:'7R Beam',beam200:'200W Beam',unknown:'Unverified'};
+const FAMILY={colorado:'Backlights · COLORado',pendant4:'House lights · RGBW pendant',fogjett:'Vertical fog · Fog Fury Jett',reveE3:'Face lights · Rêve E-3',tetra3:'Venue Tetra 3ch',tetra12:'Venue Tetra 12',tetraBar:'Venue Tetra Bar',tetraBarZone:'Venue Tetra Bar zones',q120:'Ceiling grid · Q120',rogue:'Rogue R3 beams',mh7:'MH7 Hybrid',beam7r:'7R Beam',beam200:'200W Beam',unknown:'Unverified'};
 function groupEditor(id){
  const g=id?show.groups.find(g=>g.id===id):null;let members=g?[...g.fixtures]:[...selected];
  const fams=Object.entries(FAMILY).map(([p,label])=>[label,show.fixtures.filter(f=>f.profile===p)]).filter(([,list])=>list.length);
@@ -613,7 +613,7 @@ const swatch=(hex,title,attr='data-color',pal='')=>{const p=pal&&show.palettes.f
  if(info.wheelFixtures.length){const target=info.wheelFixtures.find(f=>f.id===selected[0])??info.wheelFixtures[0],wheel=fixtureWheel(target,runtime.frames.find(f=>f.id===target.id)),shared=sharedWheelColors(info.fixtures);
   html+=`<div class="swatches wheel-swatches">${shared.some(c=>c.entries.every(e=>e.value===0&&(e.secondary??0)===0))?'':'<button class="swatch" data-wheel-neutral style="--c:#ffffff" title="White / open · wheel 0" aria-label="White / open wheel"></button>'}${shared.map((c,i)=>`<button class="swatch" data-wheel-slot="${i}" style="--c:${esc(bandSwatch(c.bands))}" title="${esc(c.name)} · ${c.entries.map(e=>esc(e.id)+': '+e.value).join(', ')}" aria-label="${esc(c.name)}"></button>`).join('')}${mode==='build'?`<button class="swatch add" id="saveWheelColor" title="Save the wheel color you see" aria-label="Save wheel color">${icon('save')}</button>`:''}</div><p class="hint">${shared.length?'Calibrated wheel colors for these heads.':'No wheel colors saved yet — move the wheel, then save what you see.'}</p>`;
   if(!compact)html+=slider('colorWheel',`Wheel · ch ${info.has200&&info.has7R?'9 / 1':info.has200?'9':'1'}`,'palette',wheel.value,{min:0,max:info.has7R?119:127,step:1})+(info.has200?slider('colorWheel2','Colour 2 · ch 10','palette',wheel.secondary,{min:0,max:255,step:1}):'');}
- if(washes.length&&!compact)html+=slider('white',washes.some(f=>f.profile==='q120')?'Warm white':'White','white',st.white??0)+(washes.some(f=>f.profile==='colorado')&&!hasMover?slider('zoom','Zoom','zoom',st.zoom):'');
+ if(washes.length&&!compact)html+=slider('white',washes.some(f=>f.profile==='q120')?'Warm white':washes.every(f=>f.profile.startsWith('tetra'))?'Amber':'White','white',st.white??0)+(washes.some(f=>f.profile==='colorado')&&!hasMover?slider('zoom','Zoom','zoom',st.zoom):'');
  return section('Color','palette',html);
 }
 function secBeam(info,compact=false){
@@ -1498,7 +1498,7 @@ function settingsDialog(){
 }
 // Patch sheet (like a Hog fixture window), read from patch.report — the same readback agents get.
 let patchTimer,patchOpen=new Set();
-const FAMILY_COLOR={colorado:'#a78bfa',pendant4:'#94a3b8',fogjett:'#cbd5e1',reveE3:'#fde68a',q120:'#f2c27c',rogue:'#7fd3dc',mh7:'#ee8fc8',beam7r:'#9cc7ff',beam200:'#c084fc',unknown:'#5f7387'};
+const FAMILY_COLOR={colorado:'#a78bfa',pendant4:'#94a3b8',fogjett:'#cbd5e1',reveE3:'#fde68a',tetra3:'#fb923c',tetra12:'#fb923c',tetraBar:'#f97316',tetraBarZone:'#f97316',q120:'#f2c27c',rogue:'#7fd3dc',mh7:'#ee8fc8',beam7r:'#9cc7ff',beam200:'#c084fc',unknown:'#5f7387'};
 const PATCH_STATE={output:['Output','ok'],ready:['Ready','ok'],unrouted:['No route','warn'],unverified:['Unverified','muted'],disabled:['Disabled','muted']};
 async function patchSheet(){
  dialog('Patch',`<div id="patchNet" class="patch-net"></div><div id="patchUniverses" class="universe-cards"></div><div id="patchIssues"></div><div class="patch-tools"><input id="patchSearch" type="text" placeholder="Search ID, name or type" aria-label="Search patch"><label class="check"><input id="patchAll" type="checkbox">Show disabled & unverified</label></div><div id="patchBody" class="patch-body"></div><p class="hint" id="patchNote"></p>`);

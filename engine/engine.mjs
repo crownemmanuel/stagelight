@@ -125,7 +125,7 @@ export class Engine{
   this.layers=this.layers.filter(l=>{const c=l.cue,done=!c.loop&&!c.hold&&this.sourceTime(l,true)>=c.duration;if(done){this.log(`Cue complete underneath · ${c.name}`);this.mods?.changed()}return !done});
   let t=this.elapsed();let cue=this.playback?.cue;
   if(cue&&t>=cue.duration){if(cue.loop)t%=cue.duration;else if(cue.hold)t=cue.duration-1e-6;else{if(!this.scene)this.held=copy(this.frames).map(darkFrame);else if(!this.layers.length)this.toFloor(this.sceneFade(),copy(this.raw??this.frames));this.log(`Cue complete · ${cue.name}`+(this.layers.length?'; the cue underneath takes over':this.scene?`; back to scene ${this.scene.name}`:'; intensity zero, final positions held.'));this.playback=this.layers.pop()??null;if(!this.playback)this.stack=null;cue=this.playback?.cue??null;this.mods?.changed();t=cue?this.sourceTime(this.playback):0}}
-  let base=cue?this.composite(this.playback,this.layers):this.held?copy(this.held):this.floor();
+  let base=cue?this.composite(this.playback,this.layers):this.held?copy(this.heldLook()):this.floor();
   if(this.transition){const tr=this.transition,k=Math.min(1,(now-tr.start)/Math.max(.001,tr.duration));const from=tr.from.cue?this.composite(tr.from,tr.from.layers??[]):tr.from.frames;base=tr.mark?blendMarked(from,base,k):blend(from,base,k);if(k>=1)this.transition=null}
   this.raw=base;let states=this.applyFx(applyOverrides(this.show,base,this.overrides),this.fx,now);
   // A release blends from captured frames to what is programmed now. Manual fades (fadeFrom) give a fixture its own clock in
@@ -271,6 +271,10 @@ export class Engine{
  }
  // Scenes (docs/MASTERS-AND-SCENES.md): one saved look stays on underneath every cue. Fixtures no running cue uses show it,
  // and releasing or stopping the last cue fades back to it instead of to dark. Its states are composed once per show revision.
+ // The held look (after a disarm, a cue ending or keepLook) follows the patch: a fixture patched later joins it dark, a deleted
+ // one leaves. Before 2026-12-03 a fixture patched after a disarm had no frame at all until a cue played, so it sent nothing.
+ heldLook(){if(this.heldFor!==this.show.fixtures){const ids=new Set(this.show.fixtures.map(f=>f.id)),have=new Set(this.held.map(f=>f.id));
+  this.held=[...this.held.filter(f=>ids.has(f.id)),...this.show.fixtures.filter(f=>!have.has(f.id)).map(baseState)];this.heldFor=this.show.fixtures}return this.held}
  floor(){
   const sc=this.scene;if(!sc)return compose(this.show,null,0);
   if(sc.rev!==this.revision){const saved=this.show.scenes.find(x=>x.id===sc.id);if(!saved){this.scene=null;return compose(this.show,null,0)}

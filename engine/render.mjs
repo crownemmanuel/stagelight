@@ -110,6 +110,7 @@ export function finish(show,states,master=1,blackout=false){
  return states.map(s=>{const f=byId.get(s.id),st={...s};if(!f)return st;st.pan=clamp(st.pan,...f.calibration.panRange);st.tilt=clamp(st.tilt,...f.calibration.tiltRange);st.intensity=blackout||!f.enabled?0:clamp(st.intensity*master);if(st.fog)st.fog=blackout||!f.enabled?0:clamp(st.fog*master);return st});
 }
 export function render(show,cue,seconds,overrides={},master=1,blackout=false){return finish(show,applyOverrides(show,compose(show,cue,seconds),overrides),master,blackout)}
+const TETRA=new Set(['tetra12','tetraBar','tetraBarZone']);
 const CONTINUOUS=['intensity','white','amber','mint','pan','tilt','zoom','frost','focus','prismRotation','movementSpeed','goboShake'];
 // Linear crossfade; discrete wheel attributes switch at the midpoint.
 export function blendState(a,b,k){
@@ -130,6 +131,10 @@ export function encode(show,states,{physical=false}={}){
   // Rêve E-3 12ch: 16-bit dimmer, RGB from color, amber (ch6) and mint (ch7) from their own attributes, else white drives both; strobe, VCW, CCT, hue and gobo rotator held at 0.
   // Pendant 4ch per the Hog Fixture Builder: dimmer, red, green, blue.
   if(f.profile==='pendant4')d.set([byte(st.intensity),...st.color.map(byte)],base);
+  // Venue Tetra 12 / Tetra Bar 6ch block (Venue manuals): R, G, B, amber (own attribute, else white drives it), master dimmer, strobe 0.
+  // Tetra 3c: red, green, blue only, so intensity scales the colour.
+  if(f.profile==='tetra3'){const k=clamp(st.intensity);d.set(st.color.map(v=>byte(v*k)),base)}
+  if(TETRA.has(f.profile))d.set([...st.color.map(byte),byte(st.amber??st.white),byte(st.intensity),0],base);
   // Vertical fog (Hog "Fog Fury Jett 7ch", from the Hog DMX output 2026-11-29): ch1 = fog level, RGB/amber = colour x level, so
   // colour and level stay separate; ch7 held at 255 like the Hog. Every dark state zeroes fog in the engine (darkFrame, finish,
   // kills), so fog needs no light: it is its own level.
