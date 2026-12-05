@@ -1,0 +1,20 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Firebase cloud versions</title><link rel="icon" type="image/png" href="/favicon.png"><style>*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#223047;font:17px/1.65 -apple-system,BlinkMacSystemFont,Segoe UI,sans-serif}main{max-width:980px;margin:auto;padding:54px 30px}h1{font-size:44px;line-height:1.1;letter-spacing:-1.8px}h2{font-size:25px;margin-top:42px}h3{font-size:19px}p{max-width:76ch}a{color:#2461a5}header small{color:#61728a}.lead{font-size:21px}.box{background:white;border:1px solid #d9e1ec;border-radius:14px;padding:22px;margin:20px 0}table{width:100%;border-collapse:collapse;background:white}th,td{text-align:left;padding:12px;border-bottom:1px solid #dce3ec}th{color:#51627a;font-size:14px}code{background:#e4ebf3;padding:3px 6px;border-radius:5px}li{margin:10px 0}.note{border-left:4px solid #d7a64b;padding:10px 18px;background:#fff9eb}@media print{body{background:white}main{padding:0}.box{break-inside:avoid}}</style><main>
+<header><small>StageLight guide</small><h1>Firebase cloud versions</h1></header>
+<p class="lead">Move the lighting show between the build Mac and the production PC the way LiveStage moves its show: <strong>push</strong> sends the show as a new version, <strong>pull</strong> takes it in on the other computer, and any of the newest 30 versions can be restored.</p>
+<div class="note"><strong>Safe by design.</strong> Pushing only reads the show, so it is fine during a show. Nothing is ever pulled by itself, a copy of the show is kept before every pull, and with output armed a pull asks first. This computer's network settings never travel.</div>
+<h2>Set up once</h2>
+<div class="box"><ol>
+<li>Use LiveStage's Firebase project (StageLight keeps to its own <code>stagelight/</code> folder), or make one on the Blaze plan with a Storage bucket.</li>
+<li>Authentication: enable Email/Password and add one show account (LiveStage's works).</li>
+<li>Storage rules: only that account may read and write. LiveStage's rules already cover StageLight when the same account is used; otherwise publish <code>firebase/storage.rules</code> from the StageLight folder with the account's UID.</li>
+<li>Project settings → Your apps → Web app: copy the config.</li>
+<li>On each computer: Settings → Firebase cloud, paste the config, <strong>Save keys</strong>, sign in. The password is not stored.</li>
+</ol></div>
+<h2>Every day</h2>
+<table><tr><th>Button</th><th>Does</th></tr>
+<tr><td>Push this version</td><td>Saves the show file and sends it as the next version. Media goes up once by content. Refused if the other computer pushed something this one has not taken in: <em>Pull it first</em> or <em>Push anyway</em>.</td></tr>
+<tr><td>Pull from cloud</td><td>Takes in the newest version. If both computers changed the show, the changes are merged and you choose only where the same thing was changed in both places. Then push the result.</td></tr>
+<tr><td>Open a show from the cloud…</td><td>First time on a computer: saves the show into the shows folder and links it.</td></tr>
+<tr><td>Versions…</td><td>The 30 versions kept, with who pushed them and when. Restore replaces this computer's show; push to make it the newest everywhere.</td></tr></table>
+<p>The pill by the show name says where things stand: <em>Cloud v7</em>, <em>Not pushed</em>, <em>Newer in cloud</em>, <em>Changed on both</em>. Agents get the same through MCP: <code>lights_firebase_status</code>, <code>lights_firebase_push</code>, <code>lights_firebase_pull</code>, <code>lights_firebase_versions</code>.</p>
+</main>

@@ -1,0 +1,15 @@
+rules_version = '2';
+
+// StageLight cloud sync (docs/FIREBASE-SYNC.md): only the show's own account may read or write StageLight's files.
+// Replace SHOW_ACCOUNT_UID with that account's User UID (Firebase console → Authentication → Users), then publish
+// these rules (Storage → Rules, or `firebase deploy --only storage` from this folder).
+// Anyone with the web API key can create an account, so "signed in" alone is not enough.
+// Sharing a Firebase project with LiveStage: its rules (match /{allPaths=**} for the same UID) already cover
+// stagelight/…; keep one rules file for the bucket and add this match block only if StageLight uses another account.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /stagelight/{allPaths=**} {
+      allow read, write: if request.auth != null && request.auth.uid == "SHOW_ACCOUNT_UID";
+    }
+  }
+}
