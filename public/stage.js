@@ -108,7 +108,7 @@ export class Stage{
  makeFixture(f){
   const root=new THREE.Group();root.position.fromArray(f.position);this.scene.add(root);
   const isGrid=f.profile==='q120'||f.id.startsWith('grid-pending-');
-  const isMoving=['rogue','mh7','beam200','beam7r'].includes(f.profile)||(f.profile==='unknown'&&!isGrid);
+  const isMoving=['rogue','mh7','beam200','beam7r','jcyw11'].includes(f.profile)||(f.profile==='unknown'&&!isGrid);
   const bodyMaterial=this.material(isMoving?0xffb84a:f.enabled?0x31445b:0x263444);
   const headMaterial=this.mats[isMoving?'headMoving':'head']??=this.material(isMoving?0xd99430:0x1e2e3e);
   if(isMoving){bodyMaterial.emissive.set(0x563000);headMaterial.emissive.set(0x402400)}

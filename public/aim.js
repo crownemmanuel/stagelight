@@ -2,7 +2,7 @@
 // Alignment changes visualization only; the DMX encoder never consumes it.
 // Low-mounted MH7s stand on their bases; elevated fixtures hang from truss.
 // Derived from the saved, MCP-accessible fixture placement. Explicit alignment wins.
-export const isFloorMounted=f=>f.profile==='mh7'&&f.position?.[1]<2;
+export const isFloorMounted=f=>(f.profile==='mh7'||f.profile==='jcyw11')&&f.position?.[1]<2;
 export const panTravel=f=>f.profile==='beam200'?450:540;
 export function aimAngles(f, pan, tilt) {
  const a=f.calibration.alignment;

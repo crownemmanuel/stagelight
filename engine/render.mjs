@@ -133,6 +133,9 @@ export function encode(show,states,{physical=false}={}){
   if(f.profile==='pendant4')d.set([byte(st.intensity),...st.color.map(byte)],base);
   // Venue Tetra 12 / Tetra Bar 6ch block (Venue manuals): R, G, B, amber (own attribute, else white drives it), master dimmer, strobe 0.
   // Tetra 3c: red, green, blue only, so intensity scales the colour.
+  // ADJ Mega HEX Par: 6ch has no dimmer, so intensity scales the colours; 11ch uses its master dimmer, strobe 255 = LED on, program 0 = dimming mode.
+  if(f.profile==='megahex6'){const i=clamp(st.intensity),w=byte(st.white*i);d.set([...st.color.map(c=>byte(c*i)),w,0,0],base)}
+  if(f.profile==='megahex11')d.set([...st.color.map(byte),byte(st.white),0,0,byte(st.intensity),st.intensity>0?255:0,0,0,0],base);
   if(f.profile==='tetra3'){const k=clamp(st.intensity);d.set(st.color.map(v=>byte(v*k)),base)}
   if(TETRA.has(f.profile))d.set([...st.color.map(byte),byte(st.amber??st.white),byte(st.intensity),0],base);
   // Vertical fog (Hog "Fog Fury Jett 7ch", from the Hog DMX output 2026-11-29): ch1 = fog level, RGB/amber = colour x level, so

@@ -17,6 +17,16 @@ export const PROFILE_DEFS = {
   // (operator photos 2026-12-03, ETC "Show Universes": 130-132, 133-135 … each R, G, B). Brightness = colour × intensity.
   tetra3:{name:'Venue Tetra 12 / Tetra Bar · 3ch (R, G, B)',channels:3,moving:false,beamAngle:15,attributes:['intensity','color'],source:'https://venuelightingeffects.com/wp-content/uploads/2024/09/Venue-Tetra-6-VP-12-VP-6-VI-12-VI-Manual.pdf'},
   tetraBarZone:{name:'Venue Tetra Bar · one zone of 24ch mode (R, G, B, A, dimmer, strobe)',channels:6,moving:false,beamAngle:15,zonesPerBar:4,attributes:['intensity','color','white','amber'],source:'https://venuelightingeffects.com/wp-content/uploads/2024/09/Venue-Tetra-Bar-Manual.pdf'},
+  // Cross Way church (docs/CROSS-WAY-PROFILES.md). Mega HEX Par channel charts from ADJ's manual (06-19-2023), pages 16-18:
+  // 6ch = R G B W A UV; 11ch adds master dimmer 7, strobe 8 (224-255 LED on), program 9 (0-51 dimming), 10 and 11 unused in dimming mode.
+  megahex6:{name:'ADJ Mega HEX Par · 6ch (R G B W A UV)',channels:6,moving:false,attributes:['intensity','color','white'],source:'https://www.adj.com/cdn/shop/files/ADJ_Mega_Hex_Par_-_USER_MANUAL_06-19-2023.pdf'},
+  megahex11:{name:'ADJ Mega HEX Par · 11ch',channels:11,moving:false,attributes:['intensity','color','white'],source:'https://www.adj.com/cdn/shop/files/ADJ_Mega_Hex_Par_-_USER_MANUAL_06-19-2023.pdf'},
+  // Footprints only, from the operator's myDMX 2.1 patch photos (2026-11-08). No manufacturer chart found yet, so these
+  // stay verified:false (preview only, never sent) until the channel layout is confirmed. Never guess their channels.
+  tetrabar12:{name:'Tetra bar · myDMX 12ch · layout unconfirmed',channels:12,moving:false,attributes:['intensity','color'],source:'myDMX library "tetra bar"; channels 1-3 labelled Red1, Green1, Blue1'},
+  alsbar9:{name:'ALS LED bar 18x10W 4-in-1 · myDMX 9ch · layout unconfirmed',channels:9,moving:false,attributes:['intensity','color','white'],source:'myDMX library "als bar led 18x10 4-in-1 pix"'},
+  megapar3:{name:'Mega par · myDMX 3ch · layout unconfirmed',channels:3,moving:false,attributes:['intensity','color'],source:'myDMX library "mega par"'},
+  jcyw11:{name:'JCYW 90W moving head · myDMX 11ch · layout unconfirmed',channels:11,moving:true,panTravel:540,tiltTravel:270,attributes:['intensity','color','pan','tilt'],source:'myDMX library "jcyw 90w 11ch"'},
   // Hog "Ovation Reve E-3 12ch" = Chauvet 12Ch: dimmer, dimmer fine, R, G, B, amber, mint, strobe, virtual color wheel, color temperature, hue, gobo rotator. Ch8–12 at 0 = off/no function/index 0.
   reveE3:{name:'Ovation Rêve E-3 · 12ch',channels:12,moving:false,attributes:['intensity','color','white','amber','mint'],source:'https://chauvetprofessional.com/wp-content/uploads/2021/03/Ovation-Reve-E-3_UM_Rev14.pdf'},
   // Hog "RGBW Pendant Light 4ch" house lights. Layout from the Hog Fixture Builder (operator photo 2026-10-28): ch1 Intensity, ch2 Red, ch3 Green, ch4 Blue, each 0-255. No white channel despite the name.
@@ -99,7 +109,7 @@ export function syncGroups(show){
 export const ATTRIBUTE_FAMILIES={intensity:['intensity','fog'],color:['color','white','amber','mint','colorWheel','colorWheel2'],position:['pan','tilt','movementSpeed'],beam:['gobo','goboShake','prism','prismRotation','frost','focus','zoom','opticalMode']};
 export function migrate(show){
  if(!show.pages)show.pages=[{id:'scene-1',name:'Scene 1',color:'#8bc9d0',cues:show.cues.map((c,i)=>({id:'entry-'+(i+1),cue:c.id,fade:2,follow:'manual'}))}];
- if(!show.groups.some(g=>g.id==='movers'))show.groups.push({id:'movers',name:'All moving heads',fixtures:show.fixtures.filter(f=>f.enabled&&['rogue','mh7','beam200','beam7r'].includes(f.profile)).map(f=>f.id)});
+ if(!show.groups.some(g=>g.id==='movers'))show.groups.push({id:'movers',name:'All moving heads',fixtures:show.fixtures.filter(f=>f.enabled&&['rogue','mh7','beam200','beam7r','jcyw11'].includes(f.profile)).map(f=>f.id)});
  show.media??=[];show.beamPresets??=[];show.playback??={clearFade:3,blindFade:2};show.presets??=[];show.targets??=[];show.triggers??=[];show.zones??=[];show.visualizer??={hiddenGroups:[],hiddenFixtures:[]};show.ledWall??={media:'starfield',brightness:.85,fit:'cover'};
  // The Salvation title art was removed in 0.4.1; a show still showing it gets the default instead.
  if(show.ledWall.media==='salvation-title')show.ledWall.media='starfield';

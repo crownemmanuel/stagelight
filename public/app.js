@@ -18,7 +18,7 @@ let assistant=null;
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k,d){try{return localStorage.getItem('lights.'+k)??d}catch{return d}},set(k,v){try{localStorage.setItem('lights.'+k,v)}catch{}}};
-const MOVERS=['rogue','mh7','beam200','beam7r'],WHEEL=['beam200','beam7r'];
+const MOVERS=['rogue','mh7','beam200','beam7r','jcyw11'],WHEEL=['beam200','beam7r'];
 const PAGE_COLORS=['#8bc9d0','#eac28a','#c99ae8','#7fc79a','#ee8f8f','#7da6f0','#f0b46b','#d8d8d8'];
 // UI state. Engine state (show, runtime) is read back; nothing here is authoritative.
 // build: the engine's code fingerprint from /api/session; reconnecting to a different one reloads the desk.
@@ -320,7 +320,7 @@ function renameGroup(g){
  dialog('Rename group',`<div class="inline-form"><input id="groupRename" type="text" maxlength="100" value="${esc(g.name)}" aria-label="Group name"><button id="groupRenameSave" class="primary">Save</button></div>`);
  $('#groupRename').select();const save=async()=>{const name=$('#groupRename').value.trim();if(!name)return toast('Name the group first.');await command('group.edit',{id:g.id,name});$('#dialog').close()};$('#groupRenameSave').onclick=save;$('#groupRename').onkeydown=e=>{if(e.key==='Enter')save()};
 }
-const FAMILY={colorado:'Backlights · COLORado',pendant4:'House lights · RGBW pendant',fogjett:'Vertical fog · Fog Fury Jett',reveE3:'Face lights · Rêve E-3',tetra3:'Venue Tetra 3ch',tetra12:'Venue Tetra 12',tetraBar:'Venue Tetra Bar',tetraBarZone:'Venue Tetra Bar zones',q120:'Ceiling grid · Q120',rogue:'Rogue R3 beams',mh7:'MH7 Hybrid',beam7r:'7R Beam',beam200:'200W Beam',unknown:'Unverified'};
+const FAMILY={colorado:'Backlights · COLORado',pendant4:'House lights · RGBW pendant',fogjett:'Vertical fog · Fog Fury Jett',reveE3:'Face lights · Rêve E-3',tetra3:'Venue Tetra 3ch',tetra12:'Venue Tetra 12',tetraBar:'Venue Tetra Bar',tetraBarZone:'Venue Tetra Bar zones',megahex6:'Mega HEX Par · 6ch',megahex11:'Mega HEX Par · 11ch',tetrabar12:'Tetra bars (myDMX)',alsbar9:'ALS LED bar',megapar3:'Mega pars',jcyw11:'JCYW 90W heads',q120:'Ceiling grid · Q120',rogue:'Rogue R3 beams',mh7:'MH7 Hybrid',beam7r:'7R Beam',beam200:'200W Beam',unknown:'Unverified'};
 function groupEditor(id){
  const g=id?show.groups.find(g=>g.id===id):null;let members=g?[...g.fixtures]:[...selected];
  const fams=Object.entries(FAMILY).map(([p,label])=>[label,show.fixtures.filter(f=>f.profile===p)]).filter(([,list])=>list.length);
@@ -1498,7 +1498,7 @@ function settingsDialog(){
 }
 // Patch sheet (like a Hog fixture window), read from patch.report — the same readback agents get.
 let patchTimer,patchOpen=new Set();
-const FAMILY_COLOR={colorado:'#a78bfa',pendant4:'#94a3b8',fogjett:'#cbd5e1',reveE3:'#fde68a',tetra3:'#fb923c',tetra12:'#fb923c',tetraBar:'#f97316',tetraBarZone:'#f97316',q120:'#f2c27c',rogue:'#7fd3dc',mh7:'#ee8fc8',beam7r:'#9cc7ff',beam200:'#c084fc',unknown:'#5f7387'};
+const FAMILY_COLOR={colorado:'#a78bfa',pendant4:'#94a3b8',fogjett:'#cbd5e1',reveE3:'#fde68a',tetra3:'#fb923c',tetra12:'#fb923c',tetraBar:'#f97316',tetraBarZone:'#f97316',megahex6:'#f0abfc',megahex11:'#f0abfc',tetrabar12:'#86efac',alsbar9:'#67e8f9',megapar3:'#fca5a5',jcyw11:'#fdba74',q120:'#f2c27c',rogue:'#7fd3dc',mh7:'#ee8fc8',beam7r:'#9cc7ff',beam200:'#c084fc',unknown:'#5f7387'};
 const PATCH_STATE={output:['Output','ok'],ready:['Ready','ok'],unrouted:['No route','warn'],unverified:['Unverified','muted'],disabled:['Disabled','muted']};
 async function patchSheet(){
  dialog('Patch',`<div id="patchNet" class="patch-net"></div><div id="patchUniverses" class="universe-cards"></div><div id="patchIssues"></div><div class="patch-tools"><input id="patchSearch" type="text" placeholder="Search ID, name or type" aria-label="Search patch"><label class="check"><input id="patchAll" type="checkbox">Show disabled & unverified</label></div><div id="patchBody" class="patch-body"></div><p class="hint" id="patchNote"></p>`);

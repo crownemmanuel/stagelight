@@ -51,7 +51,7 @@ const SEQ_EPOCH=Date.UTC(2026,0,1),REPLY_STATUS=['applied','queued','ignored','f
 const iso=ms=>new Date(ms).toISOString(),text=(v,n)=>typeof v==='string'?v.replace(/[\u0000-\u001f]/g,' ').slice(0,n):'';
 const sameHost=(a,b)=>{const n=h=>String(h??'').toLowerCase().replace(/^::ffff:/,'').replace(/^\[|\]$/g,'').replace(/^(localhost|::1)$/,'127.0.0.1');return n(a)===n(b)};
 const targetHost=t=>{if(t.kind==='osc')return t.host;try{return new URL(t.url).hostname}catch{return ''}};
-export const MOVING=['rogue','mh7','beam200','beam7r'];
+export const MOVING=['rogue','mh7','beam200','beam7r','jcyw11'];
 export const MEDIA_TYPES={'.png':'image','.jpg':'image','.jpeg':'image','.webp':'image','.gif':'image','.mp4':'video','.webm':'video','.mov':'video','.m4v':'video'};
 // Which attributes a cue with only some parts plays on each fixture: what its look entries recorded in those parts, and
 // every attribute of those parts on the fixtures its tracks drive. Cached per cue object while the groups stay the same.
