@@ -1101,3 +1101,33 @@ body{grid-template-columns:minmax(0,1fr)}
 .takeover-banner[hidden]{display:none}.takeover-banner>span{flex:1}.takeover-banner strong{color:#ff8a8d;letter-spacing:.04em}.takeover-banner svg{width:18px;height:18px;flex-shrink:0}
 .takeover-banner .primary{white-space:nowrap;background:#fff;color:#4a1416;border-color:#fff}
 body.takeover .lock-banner{top:118px}
+
+/* Plugins (docs/PLUGINS.md): the Plugins page, switch fixtures' On / Off and the state each device reports. */
+.lamp.switch-on:not(:disabled){color:#7ee2a8;border-color:#7ee2a855}
+.lamp.switch-off:not(:disabled){color:#b8c4d0}
+.switch-status{display:grid;gap:4px;margin-top:10px}
+.switch-row{display:grid;grid-template-columns:12px 1fr auto;align-items:center;gap:8px;font-size:13px}
+.switch-row .sw-name small{margin-left:6px;opacity:.6}
+.sw-text{font-size:12px;font-weight:600;max-width:240px;text-align:right}
+.sw-dot{width:10px;height:10px;border-radius:50%;background:#4b5866;display:inline-block}
+.sw-dot.on{background:#3ddc84;box-shadow:0 0 6px #3ddc8488}.sw-dot.off{background:#5d6b7a}.sw-dot.offline,.sw-dot.error{background:#ff6b6b}
+.sw-dot.pending{background:#ffc857;animation:sw-pulse 1s ease-in-out infinite}.sw-dot.unknown{background:transparent;border:1px dashed #7f8c99}
+.sw-text.on,.pd-state.on{color:#7ee2a8}.sw-text.offline,.sw-text.error,.pd-state.offline{color:#ff8a8a}.sw-text.pending{color:#ffc857}.pd-state.off{color:#b8c4d0}
+@keyframes sw-pulse{50%{opacity:.35}}
+.fixture-chip[data-sw]::after{font-size:9px;font-weight:700;letter-spacing:.04em;padding:1px 4px;border-radius:4px;background:#ffffff14}
+.fixture-chip[data-sw=on]::after{content:'ON';color:#7ee2a8}.fixture-chip[data-sw=off]::after{content:'OFF';color:#93a1b0}
+.fixture-chip[data-sw=offline]::after,.fixture-chip[data-sw=error]::after{content:'!';color:#ff8a8a}.fixture-chip[data-sw=pending]::after{content:'…';color:#ffc857}
+.plugin-card{border:1px solid var(--line2);border-radius:var(--r);padding:12px;margin:10px 0;display:grid;gap:10px;background:var(--card)}
+.plugin-status{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.plugin-status .badge{display:inline-flex;align-items:center;gap:6px;font-size:12px;padding:3px 9px;border-radius:var(--pill);border:1px solid var(--line2)}
+.plugin-status .badge.ok{border-color:#3ddc8455;color:#7ee2a8}.plugin-status .badge.warn{border-color:#ffc85755;color:#ffc857}
+.plugin-account{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}
+.plugin-login{display:grid;gap:6px}.plugin-login small{opacity:.75}
+.login-fields{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px}.login-fields .mini{flex:1;min-width:160px}
+.plugin-devices{display:grid;gap:2px;max-height:46vh;overflow:auto}
+.plugin-device{display:grid;grid-template-columns:22px 12px minmax(0,1fr) 60px auto auto;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid var(--line2)}
+.plugin-device .pd-name small{display:block;opacity:.7;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plugin-device .pd-name small .warn{color:#ff8a8a}
+.pd-state{font-size:12px;font-weight:700}.pd-fixture{font-size:12px;display:inline-flex;align-items:center;gap:4px}.pd-fixture.muted{opacity:.55}
+.pd-actions{display:flex;gap:4px}.pd-actions .chip-button{padding:4px 10px}
+.plugin-patch{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px;padding-top:6px}

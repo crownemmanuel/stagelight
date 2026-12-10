@@ -20,6 +20,7 @@ What StageLight does not do yet, roughly in the order the operator's venue is li
 
 ## Output and venue
 - **sACN output** and merge priority with the Hog.
+- **Smart plugs.** Done 2026-12-10 (docs/PLUGINS.md): plugin system and the TP-Link Kasa plugin. Still to come: test it on the venue's real plugs and account; the local protocol of newer Tapo / KLAP firmware (cloud-only today); more plugins (Shelly, Hue, Govee) on the same host.
 - **iPad second operator.** A masters-and-GO page on the local network with a token.
 
 ## Housekeeping

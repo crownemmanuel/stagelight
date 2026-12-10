@@ -101,7 +101,8 @@ const server=http.createServer(async(req,res)=>{
    const {command,args={}}=parsed??{};// assistant.* never waits in the command queue (a provider call can take seconds; the queue carries GOs).
    // cloud.* (Dropbox) and firebase.* talk to the internet (seconds on a slow network) and keep their own one-at-a-time queues;
    // network.peers/test/add (StageNet) are read-only and may wait seconds on a silent computer, so they never hold up GO.
-   return json(res,200,typeof command==='string'&&(command.startsWith('assistant.')||command.startsWith('cloud.')||command.startsWith('firebase.')||STAGENET_COMMANDS.has(command))?await engine.command(command,args,opts):await execute(command,args,opts));
+   // plugin.* (docs/PLUGINS.md) waits on devices and accounts too, except plugin.patch (a show edit).
+   return json(res,200,typeof command==='string'&&(command.startsWith('assistant.')||command.startsWith('cloud.')||command.startsWith('firebase.')||STAGENET_COMMANDS.has(command)||command.startsWith('plugin.')&&command!=='plugin.patch')?await engine.command(command,args,opts):await execute(command,args,opts));
   }
   // Dropbox sign-in comes back here from the browser (docs/CLOUD-SYNC.md). No session token (it is a browser tab):
   // the one-time state StageLight put in the sign-in link is checked instead.
@@ -234,7 +235,7 @@ const remoteRoute=async(req,res,{ip})=>{
   if(req.method==='POST'&&url.pathname==='/api/command'){
    const body=await readBody(req);let parsed;try{parsed=JSON.parse(body)}catch{return json(res,400,{error:'The request body is not valid JSON'})}
    const {command,args={}}=parsed??{};
-   const result=typeof command==='string'&&(command.startsWith('assistant.')||STAGENET_COMMANDS.has(command))?await engine.command(command,args,{remote}):await execute(command,args,{remote});
+   const result=typeof command==='string'&&(command.startsWith('assistant.')||STAGENET_COMMANDS.has(command)||command.startsWith('plugin.')&&command!=='plugin.patch')?await engine.command(command,args,{remote}):await execute(command,args,{remote});
    return json(res,200,briefReply(command,result));
   }
   return json(res,404,{error:'Not found: remote access answers POST /api/command, GET /api/schema and GET /api/session'});

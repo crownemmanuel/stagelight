@@ -1,0 +1,16 @@
+{
+ "id": "kasa",
+ "name": "TP-Link Kasa",
+ "version": "1.0.0",
+ "kind": "switches",
+ "entry": "plugin.mjs",
+ "description": "Kasa smart plugs, switches, power-strip outlets and bulbs as on/off fixtures: fans, practicals and anything that is not on DMX. Found on this network first (instant, works without internet), and through your Kasa account for the rest.",
+ "account": {
+  "title": "Kasa account",
+  "note": "The email and password of the Kasa app. Kept only on this computer, in an owner-only file, never in the show. Devices on this network work even when signed out or offline.",
+  "fields": [
+   {"key": "email", "label": "Email", "type": "email", "required": true},
+   {"key": "password", "label": "Password", "type": "password", "required": true, "secret": true}
+  ]
+ }
+}
