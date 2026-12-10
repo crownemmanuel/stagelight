@@ -1086,3 +1086,18 @@ body{grid-template-columns:minmax(0,1fr)}
 .cloud-changes{color:var(--muted);font-size:12px}.cloud-changes summary{cursor:pointer}.cloud-changes ul{margin:6px 0 0;padding-left:18px;max-height:160px;overflow:auto}
 .cloud-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.cloud-row input{flex:1;min-width:160px}
 #fbConfig{min-height:96px}
+/* Show network (StageNet, docs/STAGENET.md) */
+.stagenet-peer{align-items:flex-start}.stagenet-peer .stagenet-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
+.stagenet-peer .stagenet-text strong{white-space:normal}.stagenet-peer button{flex:none}
+.net-dot{width:9px;height:9px;border-radius:50%;flex:none;margin-top:5px;background:var(--faint)}.net-dot.on{background:var(--go);box-shadow:0 0 8px var(--go)}.net-dot.late{background:var(--warm)}
+#stageNetManual .badge button{padding:0;margin-left:2px;font-size:11px}
+.stagenet-peer small.ok-text{color:var(--go)}.stagenet-peer small.warn{color:var(--warm)}
+
+/* Manual takeover: the SOS switch and its banner (docs/MANUAL-TAKEOVER.md). */
+.takeover-pill{display:flex;align-items:center;gap:6px;height:34px;padding:0 12px;border-radius:var(--pill);border:1px solid var(--line2);background:var(--card);color:var(--text);font-weight:600;font-size:12px;cursor:pointer;white-space:nowrap}
+.takeover-pill:hover{border-color:#e5484d}.takeover-pill .i,.takeover-pill svg{width:16px;height:16px}
+.takeover-pill.on{background:#e5484d;border-color:#ff6b70;color:#fff;box-shadow:0 0 0 3px #e5484d55}
+.takeover-banner{position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:46;display:flex;align-items:center;gap:12px;max-width:min(900px,calc(100vw - 32px));padding:10px 12px 10px 16px;border-radius:var(--r-lg);background:#4a1416;border:2px solid #e5484d;color:#fff;font-size:13px;box-shadow:0 12px 32px #000a}
+.takeover-banner[hidden]{display:none}.takeover-banner>span{flex:1}.takeover-banner strong{color:#ff8a8d;letter-spacing:.04em}.takeover-banner svg{width:18px;height:18px;flex-shrink:0}
+.takeover-banner .primary{white-space:nowrap;background:#fff;color:#4a1416;border-color:#fff}
+body.takeover .lock-banner{top:118px}

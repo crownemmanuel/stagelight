@@ -22,6 +22,8 @@ import {render,compose,applyOverrides,finish,blend,blendState,encode,layerEffect
 import {Output,validateNetwork,checkConnection,pickSource} from './output.mjs';
 import {Assistant} from './assistant.mjs';
 import {remoteRefusal} from './remote.mjs';
+import {STAGENET_COMMANDS} from './stagenet.mjs';
+import {ManualTakeover,describeCommand} from './takeover.mjs';
 const copy=x=>structuredClone(x);
 // Show in Finder: select the file, or open the folder. Never waits on Finder.
 const reveal=(p,file)=>{if(process.platform!=='darwin')throw Error('Show in Finder works on macOS only: the file is at '+p);import('node:child_process').then(({spawn})=>spawn('open',file?['-R',p]:[p],{stdio:'ignore',detached:true}).unref())};
@@ -59,7 +61,7 @@ const partCache=new WeakMap();
 // Mark (move in dark): how long a fixture must have been dark before it moves to the next marked entry's look.
 const MARK_DELAY=.5,trackCache=new WeakMap();
 // A fixture gone dark: intensity and fog both zero (fog is its own level, so every dark state must stop it too).
-const darkFrame=f=>f.fog?{...f,intensity:0,fog:0}:{...f,intensity:0};
+const darkFrame=f=>f.fog||f.fan?{...f,intensity:0,fog:0,...(f.fan!==undefined?{fan:0}:{})}:{...f,intensity:0};
 // Move a list item (by id) to the top, e.g. a beam preset saved with first:true.
 const toFront=(list,id)=>{const i=list.findIndex(x=>x.id===id);if(i>0)list.unshift(...list.splice(i,1))};
 // A GO into a marked entry: fixtures dark in the outgoing look take the new colour, position and beam at once and only
@@ -87,6 +89,7 @@ export class Engine{
   this.assistant=new Assistant({dir:dataDir,engine:this});
   // Dropbox sync of show files (docs/CLOUD-SYNC.md). Its sign-in lives in <data>/cloud-sync.json, never in the show.
   this.cloud=new CloudSync({dir:dataDir,engine:this});
+  this.takeover=new ManualTakeover({dir:dataDir,log:m=>this.log(m)});
   // Firebase cloud sync: versions pushed and pulled (docs/FIREBASE-SYNC.md). Keys and sign-in in <data>/firebase-sync.json.
   this.firebase=new FirebaseSync({dir:dataDir,engine:this});
  }
@@ -139,8 +142,8 @@ export class Engine{
   if(this.show.parked?.length){const pk=this.parkIndex();this.frames=this.frames.map(f=>{const p=pk.get(f.id);return p?{...p,id:f.id,intensity:this.blackout?0:p.intensity,...(p.fog?{fog:this.blackout?0:p.fog}:{})}:f})}
   // Kills (docs/KILL.md) come after park: killed fixtures show nothing, except what a held master flash or sound hit lights,
   // so a kill works like an "off" master that hits still punch through (the operator's Backlights off + Drums backlight).
-  const killed=this.killedIds();if(killed){const hit=this.flashIds();this.frames=this.frames.map(f=>(f.intensity||f.fog)&&killed.has(f.id)&&!hit?.has(f.id)?darkFrame(f):f)}
-  this.frames=this.limited(this.frames);
+  const killed=this.killedIds();if(killed){const hit=this.flashIds();this.frames=this.frames.map(f=>(f.intensity||f.fog||f.fan)&&killed.has(f.id)&&!hit?.has(f.id)?darkFrame(f):f)}
+  this.frames=this.limited(this.frames,true);
   // Packets are only built while they can be sent; the patch sheet encodes its own readback.
   const packets=this.output.armed?encode(this.show,this.frames,{physical:true}):new Map();
   for(const [id,pulse] of this.lampCommands){
@@ -254,8 +257,15 @@ export class Engine{
  // Intensity limits (show.limits, limit.set): fixture → the lowest max of its limited groups, built once per show change.
  // Applied last, after the grand master, park and kills, so nothing can push a capped group past its limit.
  limitIndex(){const list=this.show.limits??[];if(this.limitCache?.list===list&&this.limitCache.groups===this.show.groups)return this.limitCache.map;const map=new Map();
-  for(const l of list)for(const id of this.show.groups.find(g=>g.id===l.group)?.fixtures??[])map.set(id,Math.min(map.get(id)??1,l.max));this.limitCache={list,groups:this.show.groups,map};return map}
- limited(frames){const lim=this.limitIndex();if(!lim.size)return frames;return frames.map(f=>{const m=lim.get(f.id);return m!==undefined&&f.intensity>m?{...f,intensity:m}:f})}
+  const by=new Map();for(const l of list)for(const id of this.show.groups.find(g=>g.id===l.group)?.fixtures??[])if(l.max<(map.get(id)??1)){map.set(id,l.max);by.set(id,l.group)}this.limitCache={list,groups:this.show.groups,map,by};return map}
+ // track (the output frame only): which limited groups are holding fixtures below what cues and the programmer ask, for the
+ // "capped by limit" warning. Asks are rounded to 5 % so the warning stays steady while a fade runs.
+ // Highlight and Find (output frame only) skip the limit for the highlighted fixtures, so a capped face light shows at full
+ // while the operator looks for it (operator request 2026-12-08). Recording and previews stay limited.
+ limited(frames,track=false){const lim=this.limitIndex();if(!lim.size){if(track)this.capped=null;return frames}const caps=track?new Map():null;
+  const hl=track&&this.highlight&&this.selection.ids.length?new Set(this.selection.ids):null;
+  const out=frames.map(f=>{const m=lim.get(f.id);if(m===undefined||f.intensity<=m||hl?.has(f.id))return f;if(caps&&f.intensity>m+.005){const g=this.limitCache.by.get(f.id),c=caps.get(g)??{group:g,max:m,fixtures:0,asks:0};c.fixtures++;c.asks=Math.max(c.asks,f.intensity);caps.set(g,c)}return {...f,intensity:m}});
+  if(track){const list=[...caps.values()].map(c=>({...c,asks:Math.min(1,Math.ceil(c.asks*20)/20)}));const key=JSON.stringify(list);if(key!==this.cappedKey){this.cappedKey=key;this.capped=list.length?list:null}}return out}
  parkIndex(){const list=this.show.parked;if(this.parkCache?.list!==list)this.parkCache={list,map:new Map(list.map(p=>[p.id,p.values]))};return this.parkCache.map}
  // Park: capture what each fixture shows right now (after master) and hold it; unpark lets playback take it back.
  park(args){
@@ -435,6 +445,9 @@ export class Engine{
  stackIndex(page){const i=page.cues.findIndex(e=>e.id===this.stack.entry);return i>=0?i:this.stack.index}
  goEntry(page,index,fade){
   const entry=page.cues[index],cue=this.show.cues.find(c=>c.id===entry.cue);if(!cue)throw Error('Unknown cue '+entry.cue);
+  // Release other pages (entry.releaseOthers, else page.releaseOthers): cues running from any other page fade out with this GO,
+  // so a new section never inherits an old page's looks or effects. Library and master cues (no page) and held flashes stay.
+  if(entry.releaseOthers??page.releaseOthers)for(const r of this.running().filter(r=>r.page&&r.page!==page.id&&!this.flashes.has(r.master)))this.releaseCue(r,fade??entry.fade,true);
   this.startCue(cue,{fade:fade??entry.fade});if(entry.mark&&this.transition)this.transition.mark=true;this.playback.page=page.id;this.playback.entry=entry.id;this.stack={page:page.id,entry:entry.id,index};
   this.fireSends(page,entry,index,cue,fade??entry.fade);this.live.schedule(()=>this.liveSnapshot());
  }
@@ -599,7 +612,7 @@ export class Engine{
  }
  // Agents count as connected while their MCP server keeps saying hello (every 10 s).
  connectedAgents(){const now=this.clock();for(const [k,a] of this.agents)if(now-a.lastSeen>30)this.agents.delete(k);return [...this.agents.values()].map(a=>({client:a.client,version:a.version,connectedFor:Math.round(now-a.connectedAt)}))}
- runtime(){const cloud=this.cloud.live(),firebase=this.firebase.live();return {agents:this.connectedAgents(),assistant:this.assistant.live(),showFile:this.showFileStatus(),...(cloud?{cloud}:{}),...(firebase?{firebase}:{}),selection:copy(this.selection),...(this.dmxTest.size?{dmxTest:Object.fromEntries(this.dmxTest)}:{}),...(this.fogFlash?{fogFlash:{ids:[...this.fogFlash.ids],seconds:this.fogFlash.seconds}}:{}),lampCommands:Object.fromEntries([...this.lampCommands].map(([id,p])=>[id,p.held?{action:p.action,held:true}:{action:p.action,remaining:Math.max(0,p.until-this.clock())}])),revision:this.revision,running:this.runningStatus(),highlight:this.highlight,find:this.findStatus(),parked:(this.show.parked??[]).map(p=>p.id),kills:this.killStatus(),tempo:this.tempoStatus(),programmerUndo:{available:this.undo.filter(u=>u.blind===this.blind).length},showUndo:this.undoShow?.revision===this.revision?{label:this.undoShow.label}:null,effectErrors:effectErrors(),engineError:this.engineError&&Date.now()-Date.parse(this.engineError.at)<30000?this.engineError:null,locked:this.locked,resume:this.resumeStatus(),health:this.health(),...(this.desk?{desk:this.desk}:{}),...(this.mods?.live()??{}),scene:this.scene?{id:this.scene.id,name:this.scene.name}:null,masters:this.mastersStatus(),playback:this.playback?{id:this.playback.cue.id,name:this.playback.cue.name,duration:this.playback.cue.duration,loop:this.playback.cue.loop,hold:!!this.playback.cue.hold,paused:this.playback.paused,elapsed:Math.min(this.elapsed()% (this.playback.cue.loop?this.playback.cue.duration:Infinity),this.playback.cue.duration)}:null,stack:this.stackStatus(),net:{in:this.net.count.in,out:this.net.count.out,rejected:this.net.count.rejected,listening:!!this.net.listener.listening,last:this.net.in[0]?.address??null},preview:this.previewStatus(),fx:this.fx.map(x=>this.fxSummary(x)),fxPreview:this.fxSummary(this.fxPreview),blind:{enabled:this.blind,fixtures:Object.keys(this.blindOverrides),overrides:this.blindOverrides,release:this.blindRelease?{fixtures:Object.keys(this.blindRelease.frames),progress:Math.min(1,(this.clock()-this.blindRelease.start)/Math.max(.001,this.blindRelease.duration))}:null},previewFrames:this.previewFrames,transition:this.transition?{from:this.transition.from.cue?.id??null,duration:this.transition.duration,progress:Math.min(1,(this.clock()-this.transition.start)/Math.max(.001,this.transition.duration))}:null,release:this.release?{fixtures:Object.keys(this.release.frames),progress:Math.min(1,(this.clock()-this.release.start)/Math.max(.001,this.release.duration))}:null,master:this.master,blackout:this.blackout,overrides:this.overrides,frames:this.frames,output:this.output.status(),tickCount:this.tickCount,at:this.tickAt??null,...(this.wallSource?{wall:this.wallSource}:{}),slowFrames:this.dropped,logs:this.logs.slice(-15)}}
+ runtime(){const cloud=this.cloud.live(),firebase=this.firebase.live();return {agents:this.connectedAgents(),takeover:this.takeover.live(),assistant:this.assistant.live(),showFile:this.showFileStatus(),...(cloud?{cloud}:{}),...(firebase?{firebase}:{}),selection:copy(this.selection),...(this.dmxTest.size?{dmxTest:Object.fromEntries(this.dmxTest)}:{}),...(this.fogFlash?{fogFlash:{ids:[...this.fogFlash.ids],seconds:this.fogFlash.seconds}}:{}),lampCommands:Object.fromEntries([...this.lampCommands].map(([id,p])=>[id,p.held?{action:p.action,held:true}:{action:p.action,remaining:Math.max(0,p.until-this.clock())}])),revision:this.revision,running:this.runningStatus(),highlight:this.highlight,find:this.findStatus(),parked:(this.show.parked??[]).map(p=>p.id),kills:this.killStatus(),tempo:this.tempoStatus(),programmerUndo:{available:this.undo.filter(u=>u.blind===this.blind).length},showUndo:this.undoShow?.revision===this.revision?{label:this.undoShow.label}:null,effectErrors:effectErrors(),engineError:this.engineError&&Date.now()-Date.parse(this.engineError.at)<30000?this.engineError:null,locked:this.locked,resume:this.resumeStatus(),health:this.health(),...(this.desk?{desk:this.desk}:{}),...(this.mods?.live()??{}),scene:this.scene?{id:this.scene.id,name:this.scene.name}:null,masters:this.mastersStatus(),playback:this.playback?{id:this.playback.cue.id,name:this.playback.cue.name,duration:this.playback.cue.duration,loop:this.playback.cue.loop,hold:!!this.playback.cue.hold,paused:this.playback.paused,elapsed:Math.min(this.elapsed()% (this.playback.cue.loop?this.playback.cue.duration:Infinity),this.playback.cue.duration)}:null,stack:this.stackStatus(),net:{in:this.net.count.in,out:this.net.count.out,rejected:this.net.count.rejected,listening:!!this.net.listener.listening,last:this.net.in[0]?.address??null},preview:this.previewStatus(),fx:this.fx.map(x=>this.fxSummary(x)),fxPreview:this.fxSummary(this.fxPreview),blind:{enabled:this.blind,fixtures:Object.keys(this.blindOverrides),overrides:this.blindOverrides,release:this.blindRelease?{fixtures:Object.keys(this.blindRelease.frames),progress:Math.min(1,(this.clock()-this.blindRelease.start)/Math.max(.001,this.blindRelease.duration))}:null},previewFrames:this.previewFrames,transition:this.transition?{from:this.transition.from.cue?.id??null,duration:this.transition.duration,progress:Math.min(1,(this.clock()-this.transition.start)/Math.max(.001,this.transition.duration))}:null,release:this.release?{fixtures:Object.keys(this.release.frames),progress:Math.min(1,(this.clock()-this.release.start)/Math.max(.001,this.release.duration))}:null,master:this.master,blackout:this.blackout,overrides:this.overrides,frames:this.frames,output:this.output.status(),tickCount:this.tickCount,at:this.tickAt??null,...(this.wallSource?{wall:this.wallSource}:{}),slowFrames:this.dropped,logs:this.logs.slice(-15)}}
  // Strobe flashes are drawn by the 30 Hz tick: a flash or a gap shorter than two frames lands unevenly and looks blurred
  // (2026-11-01). Keep at most 5 Hz at 50% duty. Faster settings are flagged in the pre-show check and runtime.health,
  // never changed; rate includes the live tempo and the cue's own speed.
@@ -607,11 +620,19 @@ export class Engine{
   if(min<2/30-1e-9)out.push(`${cue.name}: strobe at ${+f.toFixed(1)} Hz and ${Math.round(d*100)}% duty flashes for ${Math.round(min*1000)} ms, under two 30 Hz frames, so it looks uneven. Keep it at 5 Hz or less at 50% duty.`)}return out}
  // What is wrong right now, worst first, for the desk's banner and agents (runtime.health): [{id, level error|warn, message}].
  // Empty when all is well. Cheap enough for the 10 Hz stream: flags only, no scans of the show.
+ // Programmer over a running cue: fixtures set by hand that a running cue also uses stay where they were set (the programmer
+ // wins), so the operator sees the cue do nothing on them. Returns null when nothing is held.
+ programmerHeld(){const ids=Object.keys(this.overrides??{});if(!ids.length)return null;const cues=[],held=new Set();
+  for(const r of this.running()){let hit=false;for(const id of ids)if(r.controls?.has(id)){held.add(id);hit=true}if(hit)cues.push(r.cue.name??r.cue.id)}
+  if(!held.size)return null;const attributes=[...new Set([...held].flatMap(id=>Object.keys(this.overrides[id])))].filter(a=>!['colorWheel2'].includes(a)).slice(0,6);
+  return {ids:[...held],attributes,cues:cues.slice(0,2).concat(cues.length>2?[`${cues.length-2} more`]:[])}}
  health(){const out=[],o=this.output.status?.()??{};
   if(o.armed&&o.failing)out.push({id:'output',level:'error',message:`Art-Net is not getting out: ${o.lastError??'unknown error'}. Output stays armed and keeps retrying: check the lighting network adapter.`});
   for(const m of this.peerHealth())out.push(m);
   if(this.engineError&&this.tickFails)out.push({id:'engine',level:'error',message:`Engine frames are failing since ${this.engineError.at}: ${this.engineError.message}. The rig holds its last look; Stop or release the newest cue.`});
   for(const r of this.running())for(const m of this.strobeIssues(r.cue,r.rate??1))out.push({id:'strobe',level:'warn',message:m});
+  const held=this.programmerHeld();if(held)out.push({id:'programmer',level:'warn',message:`${held.ids.length} fixture${held.ids.length===1?' is':'s are'} held by the programmer (${held.attributes.join(', ')}) while ${held.cues.join(', ')} ${held.cues.length===1?'runs':'run'}: the cue cannot move ${held.ids.length===1?'it':'them'}. Clear (C) to see the cue.`,clear:held.ids});
+  for(const c of this.capped??[]){const g=this.show.groups.find(x=>x.id===c.group);out.push({id:'limit:'+c.group,level:'warn',message:`${g?.name??c.group}: ${c.fixtures} fixture${c.fixtures===1?'':'s'} capped at ${Math.round(c.max*100)}% by the group limit (asked for up to ${Math.round(c.asks*100)}%).`})}
   out.push(...(this.mods?.health()??[]));return out.sort((a,b)=>(a.level==='error'?0:1)-(b.level==='error'?0:1))}
  snapshot(){return {show:copy(this.show),runtime:this.runtime()}}
  // status {only, ids}: one part of the show or runtime at a time, so an agent never has to take the whole show to read a cue.
@@ -763,6 +784,22 @@ export class Engine{
  // Every command from another computer passes here first: what only a person at the desk may do is refused, live commands
  // while armed unless the operator allowed it, and each one goes in the audit log with its source address (reads and
  // high-rate live controls are tallied once a minute, like the desk's own). The code never reaches the engine.
+ // Manual takeover (engine/takeover.mjs): while it is on, a command from outside StageLight that would change anything
+ // (mutates or live) is counted, logged and refused as blocked 'takeover', with no way out from outside: only the desk
+ // turns it off. Reads, agent.hello and turning takeover ON (it only restricts) still go through.
+ takeoverGate(name,args,def,from){
+  if(name==='takeover.set'){if(args.on===false&&from)throw blocked('takeover','Only the operator at StageLight can turn Manual takeover off.');return}
+  if(!this.takeover.on||!from||name==='agent.hello'||(!def.mutates&&!def.live))return;
+  const what=describeCommand(name,args,this.show),who=this.originName(from);this.takeover.ignore(what,who);
+  throw blocked('takeover',`Manual takeover is on in StageLight: ${what} from ${who} was ignored. Only the operator at StageLight can turn it off.`);
+ }
+ // A sender in words: an app StageNet knows by its address (LiveStage), else the address; agents by their client name.
+ originName(from){
+  if(from.kind==='assistant')return 'the assistant';if(from.kind==='peer')return from.name||'another StageLight';
+  if(from.kind==='agent')return this.agents.get(from.session)?.client??'an agent';
+  const ip=String(from.ip??'').replace(/^::ffff:/,'');if(['127.0.0.1','::1'].includes(ip))return from.kind==='osc'?'an app on this Mac':'this Mac';
+  const peer=this.stagenet?.find?.(ip);return peer?`${peer.label??peer.name??peer.app} (${ip})`:ip;
+ }
  remoteGate(name,args,def,{ip}){const r=this.remote;
   const why=remoteRefusal(name,{armed:this.output.armed,allowLive:!!r?.config.allowLive});
   if(why){r?.record(ip,name,{ok:false});this.log(`Remote ${ip} · ${name} refused`);throw Error(why)}
@@ -779,6 +816,16 @@ export class Engine{
   if(name==='wall.video.enable'){const before=w.enabled;w.setEnabled(args.enabled);if(w.enabled!==before)this.log(`Wall video ${w.enabled?'on':'off'}`)}
   if(name==='wall.video.probe'){w.setProbe(args);this.log(`Wall video sync probe ${w.probe.enabled?'on':'off'}`)}
   return w.status()}
+ // ── StageNet (engine/stagenet.mjs, docs/STAGENET.md): the apps on the show network. server.mjs attaches this.stagenet;
+ // a test engine has none unless a test gives it one. Read-only: nothing here changes the show or the rig.
+ stageNetState(){const s=this.show.settings,o=this.output.status?.()??{},r=this.remote;
+  return {armed:!!this.output.armed,takeover:!!this.takeover?.on,failing:!!o.failing,target:s.target||null,artnetPort:s.port??6454,show:this.files?.current?.name??null,oscPort:this.net.listener?.port??s.osc?.port??1461,
+   httpPort:r?.enabled&&r.listening?r.port:null,wallPort:this.wall?.listening?this.wall.port:null,targets:this.show.targets}}
+ async stageNetCommand(name,args){const n=this.stagenet;
+  if(!n){if(name==='network.peers')return {listening:false,port:null,error:'StageNet is not running in this engine (LIGHTS_STAGENET_PORT=off, or a test engine).',manual:[],self:null,peers:[]};throw Error('StageNet is not running in this engine (LIGHTS_STAGENET_PORT=off)')}
+  if(name==='network.peers')return n.status();
+  if(name==='network.test'){const r=await n.test(args.peer);this.log(`Network test · ${r.peer.name??r.peer.ip} · ${r.ok?'answered':'no answer'}`);return r}
+  const r=await n.add(args.address,{remove:!!args.remove});this.log(`Show network · ${args.remove?'removed':'asked'} ${args.address}`);return {ok:true,...r}}
  // ── Other StageLights on the lighting network (engine/peers.mjs, docs/SHOW-SAFETY.md) ──
  // The Art-Net universes this show sends: those of enabled, verified, patched fixtures (what encode() puts out).
  artUniverses(){if(this.universesFor?.show===this.show)return this.universesFor.list;const m=this.show.settings.mappings,set=new Set();
@@ -795,7 +842,7 @@ export class Engine{
   this.log(`Took over Art-Net output from StageLight on ${who(r.stopped)}`)}
  // A Take over from another Mac: stop sending without a blackout (that Mac's frames follow at once). The look keeps
  // running here on screen, so arming again (keepLook) takes the rig back. Lamp holds, DMX tests and fog flashes go, as on disarm.
- async yieldOutput(by){if(!this.output.armed)return;this.lampCommands.clear();this.dmxTest.clear();this.fogFlash=null;this.output.close();this.keepAwake(false);
+ async yieldOutput(by){if(this.takeover.on){this.takeover.ignore('Take over (stop sending)',by?.name??by?.ip??'another StageLight');throw Error('Manual takeover is on here: the operator keeps output')}if(!this.output.armed)return;this.lampCommands.clear();this.dmxTest.clear();this.fogFlash=null;this.output.close();this.keepAwake(false);
   this.takenOver={name:by.name,ip:by.ip,at:new Date().toISOString()};this.log(`Output taken over by StageLight on ${by.name} (${by.ip}): this Mac stopped sending. Arm again here to take it back.`)}
  // output.check plus a fifth step: is another StageLight already sending to this console (asked while the check runs).
  async checkWithPeers(c){const look=this.peers?.listening;const [chk]=await Promise.all([this.output.check?this.output.check(c):checkConnection(c),look?this.peers.discover():null]);if(!look)return chk;
@@ -817,8 +864,11 @@ export class Engine{
   if(this.scene)this.held=null;this.log('Physical output stopped. Hog channel handback remains manual.')}
  // lean: skip building the full runtime in the reply (show-control triggers do not need it).
  // remote: {ip} for a command from another computer over remote access (docs/REMOTE-ACCESS.md, engine/remote.mjs).
- async command(name,args={},{lean=false,remote=null}={}){
+ async command(name,args={},{lean=false,remote=null,origin=null}={}){
   if(!Object.hasOwn(COMMANDS,name))throw Error('Unknown command '+name);const def=COMMANDS[name];if(remote)this.remoteGate(name,args,def,remote);validate(def.schema,args);
+  // origin: who sent it from outside (osc, agent, assistant); none = the operator's own desk and controls. See takeoverGate.
+  const from=remote?{kind:'remote',ip:remote.ip}:origin;if(from||name==='takeover.set')this.takeoverGate(name,args,def,from);
+  if(name==='takeover.set'){this.takeover.set(args.on,from?this.originName(from):'the desk');this.stagenet?.sync();return {ok:true,takeover:this.takeover.live(),...(lean?{}:{runtime:this.runtime()})}}
   // Sound trigger tuning (channel, band, sensitivity, hold, gap) is a live adjustment like a fader, so it stays open.
   const soundTuning=name==='masters.assign'&&Object.keys(args).every(k=>['slot','sound','clearSound'].includes(k));
   if(this.locked&&SHOW_EDITS.has(name)&&!soundTuning)throw blocked('locked','The performance lock is on: unlock it to change the show.');
@@ -831,6 +881,7 @@ export class Engine{
   if(name==='agent.hello'){const known=this.agents.get(args.session);this.agents.set(args.session,{session:args.session,client:args.client,version:args.version??'',connectedAt:known?.connectedAt??this.clock(),lastSeen:this.clock()});if(!known)this.log(`Agent connected · ${args.client}${args.version?' '+args.version:''}`);return {ok:true}}
   if(name==='status')return this.status(args);if(name==='overview')return this.overview();if(name==='visualizer.status')return this.visualizerStatus();if(name==='patch.report')return this.patchReport();if(name==='network.status')return this.networkStatus();if(name==='look.report')return this.lookReport(args);
   if(name.startsWith('wall.'))return this.wallCommand(name,args);
+  if(STAGENET_COMMANDS.has(name))return this.stageNetCommand(name,args);
   if(name.startsWith('remote.'))return this.remoteCommand(name,args,remote);
   if(name==='output.status')return this.outputStatus();if(name==='output.check'){const c={...this.show.settings,...Object.fromEntries(Object.entries(args).filter(([,v])=>v))};if(!args.source||args.adapter){const pick=pickSource(c,this.output.status().interfaces??[]);if(pick)c.source=pick.address}this.lastCheck=await this.checkWithPeers(c);this.log(`Connection check · ${c.target} · ${this.lastCheck.ok?'all good':this.lastCheck.steps.filter(x=>!x.ok).map(x=>x.id).join(', ')+' failed'}`);return this.lastCheck}
   if(name==='target.presets'){const t=this.targetById(args.id);if(args.refresh)this.askPresets(t);return {target:t.id,requested:!!args.refresh,...(this.net.presets[t.id]??{at:null,presets:[]})}}
@@ -947,7 +998,7 @@ export class Engine{
     for(const id of args.ids){const c=PROFILE_DEFS[this.show.fixtures.find(f=>f.id===id).profile].lampControl;this.lampCommands.set(id,{action:args.action,until:c.hold?Infinity:this.clock()+(c.pulseSeconds??5),...(c.hold?{held:true}:{})})}
     this.log(`Fixture lamp ${args.action} requested · ${args.ids.join(', ')} · physical state unconfirmed`);break;
    }
-   case 'fixture.set':this.ensureIds(args.ids);for(const id of args.ids)validateWheelAttributes(this.show.fixtures.find(f=>f.id===id),args.values);for(const id of args.ids)if(this.show.fixtures.find(f=>f.id===id).profile==='beam200'&&args.values.prism>1)throw Error('200W Beam supports one 3-face prism (0 or 1).');for(const id of args.ids){if(this.show.fixtures.find(f=>f.id===id).profile==='beam7r'&&(args.values.prism>1||args.values.gobo>14))throw Error('7R supports one 8-face prism and static gobos 0–14');if(this.show.fixtures.find(f=>f.id===id).profile==='mh7'&&(args.values.prism===3||args.values.gobo>12))throw Error('MH7 supports one prism at a time and static gobos 0–12');}const buffer=this.blind?this.blindOverrides:this.overrides;for(const id of args.ids){const next={...(buffer[id]??{})};if(args.values.color!==undefined){delete next.colorWheel;delete next.colorWheel2;}buffer[id]={...next,...copy(args.values)}}this.fadeFrom(args.ids,args.fade??this.show.playback.manualFade??0);if(!this.blind)this.fading=null;break;
+   case 'fixture.set':this.ensureIds(args.ids);for(const id of args.ids)validateWheelAttributes(this.show.fixtures.find(f=>f.id===id),args.values);for(const id of args.ids)if(this.show.fixtures.find(f=>f.id===id).profile==='beam200'&&args.values.prism>1)throw Error('200W Beam supports one 3-face prism (0 or 1).');for(const id of args.ids){if(this.show.fixtures.find(f=>f.id===id).profile==='beam7r'&&(args.values.prism>1||args.values.gobo>14))throw Error('7R supports one 8-face prism and static gobos 0–14');if(this.show.fixtures.find(f=>f.id===id).profile==='mh7'&&(args.values.prism===3||args.values.gobo>12))throw Error('MH7 supports one prism at a time and static gobos 0–12');}const buffer=this.blind?this.blindOverrides:this.overrides;for(const id of args.ids){const next={...(buffer[id]??{})};if(args.values.color!==undefined){delete next.colorWheel;delete next.colorWheel2;if(args.values.cct===undefined)delete next.cct;if(args.values.vcw===undefined)delete next.vcw;}buffer[id]={...next,...copy(args.values)}}this.fadeFrom(args.ids,args.fade??this.show.playback.manualFade??0);if(!this.blind)this.fading=null;break;
    case 'fixture.color.save':
    case 'fixture.colors.save':{
     let entries=name==='fixture.color.save'?[{id:args.id,value:args.value,...(args.secondary===undefined?{}:{secondary:args.secondary})}]:args.entries;
@@ -1001,10 +1052,14 @@ export class Engine{
    case 'palette.save':if(new Set(args.profiles?.map(x=>x.profile)).size!==(args.profiles?.length??0))throw Error('A palette lists each profile once');this.update(s=>this.upsert(s.palettes,args));break;
    case 'palette.apply':{const p=this.show.palettes.find(p=>p.id===args.id);if(!p)throw Error('Unknown palette');this.ensureIds(args.ids);const index=fixtureIndex(this.show),buffer=this.blind?this.blindOverrides:this.overrides,sets=new Map();
     for(const id of args.ids){const e=p.profiles?.find(x=>x.profile===index.get(id).profile)??p,ov=buffer[id],emit=e.white!==undefined||e.amber!==undefined||e.mint!==undefined;
-     const values={color:e.color,...(e.color.toLowerCase()==='#ffffff'?{white:0}:{}),...(emit?{...(e.white!==undefined?{white:e.white}:{}),amber:e.amber??0,mint:e.mint??0}:ov&&(ov.amber!==undefined||ov.mint!==undefined)?{amber:ov.white??0,mint:ov.white??0}:{})},key=JSON.stringify(values);
+     // Rêve E-3: a palette's own colour temperature byte. Without one, fixture.set's colour clears any earlier one, so the mix shows.
+     const t=e.cct??p.cct,cct=index.get(id).profile==='reveE3'&&t!==undefined?{cct:t}:{};
+     const values={...cct,color:e.color,...(e.color.toLowerCase()==='#ffffff'?{white:0}:{}),...(emit?{...(e.white!==undefined?{white:e.white}:{}),amber:e.amber??0,mint:e.mint??0}:ov&&(ov.amber!==undefined||ov.mint!==undefined)?{amber:ov.white??0,mint:ov.white??0}:{})},key=JSON.stringify(values);
      if(!sets.has(key))sets.set(key,{ids:[],values});sets.get(key).ids.push(id)}
     this.inner=true;try{for(const s of sets.values())await this.command('fixture.set',s,{lean:true})}finally{this.inner=false}break;}
-   case 'point.save':this.ensureIds(args.fixtures);this.update(s=>this.upsert(s.points,{id:args.id,name:args.name,positions:Object.fromEntries(args.fixtures.map(id=>{const f=(this.blind?this.previewFrames:this.frames).find(f=>f.id===id);return [id,{pan:f.pan,tilt:f.tilt}]}))}));break;
+   case 'point.save':{const given=args.positions??{},ids=args.fixtures??[];if(!ids.length&&!Object.keys(given).length)throw Error('Give fixtures to capture and/or explicit positions');this.ensureIds([...ids,...Object.keys(given)]);
+    const live=Object.fromEntries(ids.filter(id=>!given[id]).map(id=>{const f=(this.blind?this.previewFrames:this.frames).find(f=>f.id===id);return [id,{pan:f.pan,tilt:f.tilt}]}));
+    this.update(s=>this.upsert(s.points,{id:args.id,name:args.name,positions:{...live,...copy(given)}}));break;}
    case 'point.recall':{const p=this.show.points.find(p=>p.id===args.id);if(!p)throw Error('Unknown position');if(args.ids)this.ensureIds(args.ids);const ids=Object.keys(p.positions).filter(id=>!args.ids||args.ids.includes(id));if(!ids.length)throw Error('No selected fixture has a pose in this position');const buffer=this.blind?this.blindOverrides:this.overrides;for(const id of ids){buffer[id]={...(buffer[id]??{}),...p.positions[id]};if(!this.blind&&this.release&&!(args.fade??this.show.playback.manualFade??0))delete this.release.frames[id]}this.fadeFrom(ids,args.fade??this.show.playback.manualFade??0);if(this.blind)break;this.fading=null;break;}
    case 'point.delete':if(this.show.cues.some(c=>c.tracks.some(t=>t.params.pointA===args.id||t.params.pointB===args.id||t.params.points?.includes(args.id))))throw Error('A cue uses this position');this.update(s=>{s.points=s.points.filter(p=>p.id!==args.id)});break;
    case 'group.edit':{
@@ -1180,7 +1235,7 @@ export class Engine{
     await this.guardPeers(args);await this.output.arm(this.show.settings);this.takenOver=null;if(args.keepLook&&this.running().length)this.log(`Armed with the current look · ${this.running().map(r=>r.cue.name).join(', ')}`);break;
    case 'output.disarm':await this.disarm();break;
   }
-  if(QUIET.has(name))this.tally(name,args.slot??(args.ids?.length===1?args.ids[0]:args.ids?args.ids.length+' fixtures':undefined));else this.log(`${name}${args.id?' · '+args.id:''}${args.slot?' · '+args.slot:''}${args.cue?.name?' · '+args.cue.name:''}${args.page?.name?' · '+args.page.name:''}`);this.safeTick();this.keepAwake(this.output.armed);this.peers?.sync();this.live.schedule(()=>this.liveSnapshot());this.mods?.changed();return {ok:true,...(created?{created}:{}),...(lean?{}:{runtime:this.runtime()})};
+  if(QUIET.has(name))this.tally(name,args.slot??(args.ids?.length===1?args.ids[0]:args.ids?args.ids.length+' fixtures':undefined));else this.log(`${name}${args.id?' · '+args.id:''}${args.slot?' · '+args.slot:''}${args.cue?.name?' · '+args.cue.name:''}${args.page?.name?' · '+args.page.name:''}`);this.safeTick();this.keepAwake(this.output.armed);this.peers?.sync();this.stagenet?.sync();this.live.schedule(()=>this.liveSnapshot());this.mods?.changed();return {ok:true,...(created?{created}:{}),...(lean?{}:{runtime:this.runtime()})};
  }
 // Modules (docs/MIDI-AND-SOUND.md) are imported only while one is on; when none is, nothing of them exists.
  async syncModules(){
@@ -1257,5 +1312,5 @@ export class Engine{
  }
  start(){this.live.write(this.liveSnapshot());this.syncModules().catch(e=>this.log('Modules: '+e.message));this.autosaveTimer=setInterval(()=>this.autosaveTick(),5000);this.autosaveTimer.unref?.();this.cloud.start();this.firebase.start();this.timer=setInterval(()=>this.safeTick(),1000/30)}
  // Stopping the engine blacks out the rig first, unless show.playback.holdOnStop is false: by default the last packets stand (docs/SHOW-SAFETY.md).
- async close(){clearInterval(this.timer);clearInterval(this.autosaveTimer);this.peers?.close();this.cloud.close();this.firebase.close();this.flushTally();this.keepAwake(false);await this.assistant.close();this.live.close({...this.liveSnapshot(),...(this.show.playback.holdOnStop!==false&&this.output.armed?{held:true}:{})});await this.mods?.close();this.mods=null;if(this.show.playback.holdOnStop!==false&&this.output.armed){this.log('Engine stopped · output left at the last look (keep the last look on stop)');this.output.close()}else await this.disarm();const audit=this.audit;this.audit=null;await new Promise(r=>audit?audit.end(r):r())}
+ async close(){clearInterval(this.timer);clearInterval(this.autosaveTimer);this.peers?.close();this.stagenet?.close();this.cloud.close();this.firebase.close();this.flushTally();this.keepAwake(false);await this.assistant.close();this.live.close({...this.liveSnapshot(),...(this.show.playback.holdOnStop!==false&&this.output.armed?{held:true}:{})});await this.mods?.close();this.mods=null;if(this.show.playback.holdOnStop!==false&&this.output.armed){this.log('Engine stopped · output left at the last look (keep the last look on stop)');this.output.close()}else await this.disarm();const audit=this.audit;this.audit=null;await new Promise(r=>audit?audit.end(r):r())}
 }

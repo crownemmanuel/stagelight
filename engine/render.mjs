@@ -1,4 +1,4 @@
-import {PROFILE_DEFS,fixtureIndex} from './model.mjs';
+import {PROFILE_DEFS,fixtureIndex,EFFECTS} from './model.mjs';
 import {nearestWheel,fixtureWheel} from '../public/fixture-colors.js';
 import {runCodeEffect,codeArgs} from './code-effects.mjs';
 export const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
@@ -16,6 +16,7 @@ function effectPose(f,i,n,type,p,time,show,length=1,center=null){
  let intensity=1,color=a,pan=center?.pan??f.calibration.home[0],tilt=center?.tilt??f.calibration.home[1];
  const ph=phase*spread*Math.PI*2;
  switch(type){
+ case 'notes':intensity=noteLevel(p,i,time);break;
  case 'strobe':{
   let position=phase;
   if(p.spatialAxis==='x'||p.spatialAxis==='z'){
@@ -60,10 +61,22 @@ function effectPose(f,i,n,type,p,time,show,length=1,center=null){
 export const trackFixtures=(show,tr)=>tr.fixtures??show.groups.find(g=>g.id===tr.group)?.fixtures??[];
 // Layered effects modify the state they land on: position circles the current aim, intensity scales
 // the current level (or the effect level when dark), color recolors. Used by programmer effects and layer tracks.
+// notes: the level of fixture i at time t, the loudest hit sounding then. A hit ramps up over attack, holds for d (at least the
+// attack), then falls to 0 over decay. Events are sorted once per list and searched from t minus the longest hit, so hundreds
+// of notes cost a handful of checks per fixture per frame.
+const noteCache=new WeakMap();
+function noteLevel(p,i,t){const ev=p.events;if(!Array.isArray(ev)||!ev.length)return 0;const a=p.attack??0,dec=p.decay??.15;
+ let c=noteCache.get(ev);if(!c){const list=[...ev].sort((x,y)=>x.t-y.t);c={list,span:Math.max(...list.map(e=>Math.max(e.d??0,a)))+dec};noteCache.set(ev,c)}
+ const {list,span}=c;let lo=0,hi=list.length;while(lo<hi){const m=(lo+hi)>>1;if(list[m].t<t-span)lo=m+1;else hi=m}
+ let out=0;for(let k=lo;k<list.length&&list[k].t<=t;k++){const e=list[k];if(e.i!==undefined?e.i!==i:e.is?!e.is.includes(i):false)continue;
+  const x=t-e.t,held=Math.max(e.d??0,a),lvl=x<a?x/a:x<=held?1:dec>0?1-(x-held)/dec:0;if(lvl>0)out=Math.max(out,lvl*(e.v??1))}
+ return out}
 export function layerEffect(st,f,i,n,type,p,t,show,layer,envelope=1,length=1e9){
  const out={...st},pose=effectPose(f,i,n,type,p,t,show,length,{pan:st.pan,tilt:st.tilt}),level=p.brightness??.8;
  if(layer==='position'){out.pan=st.pan+(pose.pan-st.pan)*envelope;out.tilt=st.tilt+(pose.tilt-st.tilt)*envelope}
- else if(layer==='intensity'){const shape=clamp(pose.intensity/Math.max(.001,level)),base=st.intensity>.001?st.intensity:level;out.intensity=base*(1-envelope+envelope*shape)}
+ // A lit fixture is modulated (the track's fade blends between its level and the effect). A dark one has nothing to modulate,
+ // so it rises from dark to the effect with the fade: before 2026-12-08 it took full level at once and fade-in/out never ramped.
+ else if(layer==='intensity'){const shape=clamp(pose.intensity/Math.max(.001,level));out.intensity=st.intensity>.001?st.intensity*(1-envelope+envelope*shape):level*shape*envelope}
  else if(layer==='color'){out.color=mix(st.color,pose.color,envelope);if(!(st.intensity>.001))out.intensity=level*envelope}
  else{Object.assign(out,pose);out.intensity*=envelope}
  return out;
@@ -97,7 +110,11 @@ export function compose(show,cue,seconds){
   if(tr.effect==='code'){codeEffect(show,ids,tr.params,t,id=>states[id],(id,st)=>{states[id]=st},{duration:tr.duration,bpm:cue.bpm??120,envelope,label:cue.name});continue}
   ids.forEach((id,i)=>{const f=byId.get(id);if(!f||!states[id])return;
    if(layered)states[id]=layerEffect(states[id],f,i,ids.length,tr.effect,tr.params,t,show,tr.layer,envelope,tr.duration);
-   else{Object.assign(states[id],effectPose(f,i,ids.length,tr.effect,tr.params,t,show,tr.duration));states[id].intensity*=envelope}});
+   // An unlayered track of an effect that does not move heads (static, colour and intensity effects) keeps the position under
+   // it: before 2026-12-08 it rebuilt pan/tilt from home, so each flash of a static track jumped moving heads to home and back.
+   // Position effects and a params.pointA still set position as before.
+   else{const keep=EFFECTS[tr.effect]?.layer!=='position'&&!tr.params?.pointA,pose=effectPose(f,i,ids.length,tr.effect,tr.params,t,show,tr.duration);
+    if(keep){delete pose.pan;delete pose.tilt}Object.assign(states[id],pose);states[id].intensity*=envelope}});
  }};
  look(false);tracks(false);look(true);tracks(true);
  return Object.values(states);
@@ -107,7 +124,7 @@ export function applyOverrides(show,states,overrides={}){
 }
 export function finish(show,states,master=1,blackout=false){
  const byId=fixtureIndex(show);
- return states.map(s=>{const f=byId.get(s.id),st={...s};if(!f)return st;st.pan=clamp(st.pan,...f.calibration.panRange);st.tilt=clamp(st.tilt,...f.calibration.tiltRange);st.intensity=blackout||!f.enabled?0:clamp(st.intensity*master);if(st.fog)st.fog=blackout||!f.enabled?0:clamp(st.fog*master);return st});
+ return states.map(s=>{const f=byId.get(s.id),st={...s};if(!f)return st;st.pan=clamp(st.pan,...f.calibration.panRange);st.tilt=clamp(st.tilt,...f.calibration.tiltRange);st.intensity=blackout||!f.enabled?0:clamp(st.intensity*master);if(st.fog)st.fog=blackout||!f.enabled?0:clamp(st.fog*master);if(st.fan&&(blackout||!f.enabled))st.fan=0;return st});
 }
 export function render(show,cue,seconds,overrides={},master=1,blackout=false){return finish(show,applyOverrides(show,compose(show,cue,seconds),overrides),master,blackout)}
 const TETRA=new Set(['tetra12','tetraBar','tetraBarZone']);
@@ -128,7 +145,7 @@ export function encode(show,states,{physical=false}={}){
   if(!universes.has(u))universes.set(u,Buffer.alloc(512));const d=universes.get(u),base=f.address-1;
   if(f.profile==='q120')d.set([byte(st.intensity),...st.color.map(byte),byte(st.white)],base);
   if(f.profile==='colorado')d.set([byte(st.intensity),...st.color.map(byte),byte(st.white),byte(st.zoom),0],base);
-  // Rêve E-3 12ch: 16-bit dimmer, RGB from color, amber (ch6) and mint (ch7) from their own attributes, else white drives both; strobe, VCW, CCT, hue and gobo rotator held at 0.
+  // Rêve E-3 12ch: 16-bit dimmer, RGB from color, amber (ch6) and mint (ch7) from their own attributes, else white drives both; strobe, VCW, CCT, hue and gobo rotator are raw bytes from their own attributes (0 when unset).
   // Pendant 4ch per the Hog Fixture Builder: dimmer, red, green, blue.
   if(f.profile==='pendant4')d.set([byte(st.intensity),...st.color.map(byte)],base);
   // Venue Tetra 12 / Tetra Bar 6ch block (Venue manuals): R, G, B, amber (own attribute, else white drives it), master dimmer, strobe 0.
@@ -141,8 +158,11 @@ export function encode(show,states,{physical=false}={}){
   // Vertical fog (Hog "Fog Fury Jett 7ch", from the Hog DMX output 2026-11-29): ch1 = fog level, RGB/amber = colour x level, so
   // colour and level stay separate; ch7 held at 255 like the Hog. Every dark state zeroes fog in the engine (darkFrame, finish,
   // kills), so fog needs no light: it is its own level.
+  // Cloud 9: fog ch2 from fog; fan ch1 from fan when set (manual, also alone to clear fog), else full while fog is on.
+  // Every dark path zeroes fog and fan (darkFrame, blackout in finish), so a stop or blackout stops both.
+  if(f.profile==='cloud9'){const lvl=v=>v>0?Math.round(11+clamp(v)*244):0,fog=lvl(st.fog??0);d.set([st.fan!==undefined?lvl(st.fan):fog?255:0,fog],base)}
   if(f.profile==='fogjett'){const k=clamp(st.intensity);d.set([byte(st.fog??0),...st.color.map(v=>byte(v*k)),byte((st.amber??0)*k),0,255],base)}
-  if(f.profile==='reveE3'){const dim=Math.round(clamp(st.intensity)*65535);d.set([dim>>8,dim&255,...st.color.map(byte),byte(st.amber??st.white),byte(st.mint??st.white),0,0,0,0,0],base)}
+  if(f.profile==='reveE3'){const dim=Math.round(clamp(st.intensity)*65535),raw=v=>Math.max(0,Math.min(255,Math.round(v??0)));d.set([dim>>8,dim&255,...st.color.map(byte),byte(st.amber??st.white),byte(st.mint??st.white),raw(st.strobe),raw(st.vcw),raw(st.cct),raw(st.hue),raw(st.rotator)],base)}
   if(f.profile==='mh7'){
    const fine=v=>Math.round(clamp(v)*65535),dim=fine(st.intensity),pan=fine(f.calibration.invertPan?1-st.pan:st.pan),tilt=fine(f.calibration.invertTilt?1-st.tilt:st.tilt),zoom=fine(st.zoom),focus=fine(st.focus);
    const color=nearestWheel('mh7',st.color).value;

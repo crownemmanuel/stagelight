@@ -28,12 +28,15 @@ export const PROFILE_DEFS = {
   megapar3:{name:'Mega par · myDMX 3ch · layout unconfirmed',channels:3,moving:false,attributes:['intensity','color'],source:'myDMX library "mega par"'},
   jcyw11:{name:'JCYW 90W moving head · myDMX 11ch · layout unconfirmed',channels:11,moving:true,panTravel:540,tiltTravel:270,attributes:['intensity','color','pan','tilt'],source:'myDMX library "jcyw 90w 11ch"'},
   // Hog "Ovation Reve E-3 12ch" = Chauvet 12Ch: dimmer, dimmer fine, R, G, B, amber, mint, strobe, virtual color wheel, color temperature, hue, gobo rotator. Ch8–12 at 0 = off/no function/index 0.
-  reveE3:{name:'Ovation Rêve E-3 · 12ch',channels:12,moving:false,attributes:['intensity','color','white','amber','mint'],source:'https://chauvetprofessional.com/wp-content/uploads/2021/03/Ovation-Reve-E-3_UM_Rev14.pdf'},
+  reveE3:{name:'Ovation Rêve E-3 · 12ch',channels:12,moving:false,attributes:['intensity','color','white','amber','mint','cct','vcw','hue','strobe','rotator'],source:'https://chauvetprofessional.com/wp-content/uploads/2021/03/Ovation-Reve-E-3_UM_Rev14.pdf'},
   // Hog "RGBW Pendant Light 4ch" house lights. Layout from the Hog Fixture Builder (operator photo 2026-10-28): ch1 Intensity, ch2 Red, ch3 Green, ch4 Blue, each 0-255. No white channel despite the name.
   pendant4:{name:'RGBW Pendant Light · Hog 4ch (dimmer, R, G, B)',channels:4,moving:false,attributes:['intensity','color']},
   // Unbranded vertical fogger driven by the Hog's "Fog Fury Jett 7ch" type. Layout read from the Hog's DMX Output screen
   // (operator photos 2026-11-29, unit 2305 at 6:298): ch1 fog (0 off, 255 fog), ch2-4 red/green/blue levels (the Hog's I Red/
   // Green/Blue: colour and brightness in one), ch5 amber, ch6 strobe 0, ch7 held at 255. Same order as ADJ's Fog Fury Jett 7ch.
+  // Chauvet Professional Cloud 9 low-lying fog, 2Ch personality (User Manual Rev. 8): ch1 fan speed, ch2 fog output; each 0–10 no
+  // function, 11–255 = 1–100 %. Hog type "Cloud 9 2ch" (99 @ 5:509, 100 @ 5:511).
+  cloud9:{name:'Chauvet Cloud 9 · low fog · 2ch',channels:2,moving:false,fog:true,attributes:['fog','fan'],source:'https://es.chauvetprofessional.com/wp-content/uploads/2018/01/Cloud_9_UM_Rev8.pdf'},
   fogjett:{name:'Vertical fog · Hog "Fog Fury Jett 7ch"',channels:7,moving:false,fog:true,attributes:['intensity','color','amber','fog'],source:'https://www.adj.com/cdn/shop/files/ADJ_Fog_Fury_Jett_-_User_Manual_2022-03-16.pdf'},
   rogue:{colorWheel:COLOR_WHEELS.rogue,name:'Rogue R3 Beam · 16ch',prismNames:{1:'5-face',2:'8-face',3:'Both · wide'},prismNote:'Observed on the venue units 2026-10-31: prism 1 (ch10) is the 5-facet narrow spread, prism 2 (ch12) the 8-facet; both in = full spread. Hog soft look = prism 1 in, frost 0, focus 255 (frost alone barely shows).',channels:16,moving:true,attributes:['intensity','color','pan','tilt','movementSpeed','gobo','prism','prismRotation','frost','focus'],source:'https://chauvetprofessional.com/wp-content/uploads/2021/04/Rogue_R3_Beam_UM_Rev6-1.pdf'},
   mh7:{colorWheel:COLOR_WHEELS.mh7,defaultOpticalMode:'beam',defaultGobo:0,opticalModes:['spot','beam'],lampControl:{channel:21,strike:40,douse:70,neutral:0,hold:true},name:'Martin RUSH MH 7 Hybrid · 21ch',channels:21,moving:true,attributes:['intensity','color','pan','tilt','opticalMode','zoom','focus','frost','gobo','prism','prismRotation'],source:'https://www.fullcompass.com/common/files/27391-MartinProfessionalRUSHMH7HybridUserManual.pdf'},
@@ -42,6 +45,7 @@ export const PROFILE_DEFS = {
 export const EFFECTS = {
   strobe:{layer:'intensity',name:'Scattered strobe wave',description:'Staggered dimmer flashes travel forward and back (params.even: every flash at full, no travelling wave); optional alternating pan/tilt fans around a saved position. No hardware strobe channel.'},
   static:{name:'Still look',description:'A palette or a calibrated position, held steadily.'},
+  notes:{layer:'intensity',name:'Notes',description:'Hits on exact note times from one list (params.events: t, d, i|is, v), each with attack and decay: a whole MIDI part in one track.'},
   chase:{layer:'intensity',name:'Comet',description:'A bright head with a soft trailing tail across a group.'},
   wave:{layer:'color',name:'Color tide',description:'Smooth brightness waves with a two-color gradient.'},
   mirror:{layer:'color',name:'Center bloom',description:'A wave expanding symmetrically from the group center.'},
@@ -106,7 +110,7 @@ export function syncGroups(show){
  return show;
 }
 // Attribute families, like the Hog's I/C/P/B record masks: what a cue saved with only some parts records and plays.
-export const ATTRIBUTE_FAMILIES={intensity:['intensity','fog'],color:['color','white','amber','mint','colorWheel','colorWheel2'],position:['pan','tilt','movementSpeed'],beam:['gobo','goboShake','prism','prismRotation','frost','focus','zoom','opticalMode']};
+export const ATTRIBUTE_FAMILIES={intensity:['intensity','fog','fan'],color:['color','white','amber','mint','colorWheel','colorWheel2','cct','vcw','hue'],position:['pan','tilt','movementSpeed'],beam:['gobo','goboShake','prism','prismRotation','frost','focus','zoom','opticalMode','rotator','strobe']};
 export function migrate(show){
  if(!show.pages)show.pages=[{id:'scene-1',name:'Scene 1',color:'#8bc9d0',cues:show.cues.map((c,i)=>({id:'entry-'+(i+1),cue:c.id,fade:2,follow:'manual'}))}];
  if(!show.groups.some(g=>g.id==='movers'))show.groups.push({id:'movers',name:'All moving heads',fixtures:show.fixtures.filter(f=>f.enabled&&['rogue','mh7','beam200','beam7r','jcyw11'].includes(f.profile)).map(f=>f.id)});
@@ -123,6 +127,9 @@ export function migrate(show){
  // 12% (2026-11-01). A show that has never had limits gets that for the face-lights group and for face-unpatched (42–44,
  // Rêve E-3 heads kept out of face-lights while they are faulty, but still sent DMX), once; after that show.limits is
  // the operator's to change (limit.set).
+ // Rêve E-3 warm white from its own colour temperature channel (ch10 = 38: the 3200–3300 K band of Chauvet's chart). Added once
+ // where face lights exist and no palette has that id; other fixture types get an approximate 3200 K RGB.
+ if(show.fixtures?.some(f=>f.profile==='reveE3')&&Array.isArray(show.palettes)&&!show.palettes.some(p=>p.id==='reve-3200k'))show.palettes.push({id:'reve-3200k',name:'Warm white 3200K',color:'#ffc58a',profiles:[{profile:'reveE3',color:'#000000',amber:0,mint:0,cct:38}]});
  if(show.limits===undefined){const face=['face-lights','face-unpatched'].filter(id=>show.groups.some(g=>g.id===id));if(face.length)show.limits=face.map(group=>({group,max:.12}))}
  return show;
 }

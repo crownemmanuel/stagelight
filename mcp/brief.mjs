@@ -8,7 +8,7 @@ export function briefRuntime(r){
   selection:{group:r.selection?.group??null,ids:(r.selection?.ids?.length??0)>40?`${r.selection.ids.length} fixtures`:r.selection?.ids??[]},
   programmer:{fixtures:Object.keys(r.overrides??{}),effects:(r.fx??[]).map(x=>({id:x.id,name:x.name,effect:x.effect,layer:x.layer,fixtures:x.fixtures?.length??0}))},
   ...(r.fxPreview?{fxPreview:{name:r.fxPreview.name,effect:r.fxPreview.effect,fixtures:r.fxPreview.fixtures?.length??0}}:{}),...(r.preview?{preview:{id:r.preview.id,name:r.preview.name}}:{}),...(r.blind?.enabled?{blind:{fixtures:r.blind.fixtures}}:{}),...(r.highlight?{highlight:true}:{}),...(r.find?.active?{find:r.find}:{}),
-  ...(r.parked?.length?{parked:r.parked}:{}),...(r.kills?.length?{kills:r.kills}:{}),...(r.tempo?.bpm?{tempo:r.tempo.bpm}:{}),...(r.effectErrors?.length?{effectErrors:r.effectErrors}:{}),...(r.engineError?{engineError:r.engineError}:{}),
+  ...(r.parked?.length?{parked:r.parked}:{}),...(r.kills?.length?{kills:r.kills}:{}),...(r.tempo?.bpm?{tempo:r.tempo.bpm}:{}),...(r.effectErrors?.length?{effectErrors:r.effectErrors}:{}),...(r.engineError?{engineError:r.engineError}:{}),...(r.takeover?.on?{takeover:r.takeover}:{}),
   brief:true,note:'Brief runtime. lights_status {only:["frames"], ids:[...]} reads fixture values; lights_overview reads the show.'};
 }
 /** A command's reply for an agent: the same result, with runtime made brief. status keeps its full runtime: it was asked for. */

@@ -63,3 +63,20 @@ The operator gave the rigs: **1–19 hang on the upfront rig, 20–41 on the bac
 **Correction, same day:** 45 (right), 46 (left) and 47 (right) are on the upfront rig; 48 and 49 are on the back rig. Upfront is now 22 heads, back 24, Face lights 46. 42–44 were not mentioned: they sit in `face-unpatched` (hidden, out of the face zone) until the operator confirms. Right = the operator's right facing the stage (−X); 48 and 49 are at either end of the back arc until their side is known.
 
 **42–44, same day:** the operator confirmed they are real and stay patched, but they did not respond today. They are kept in `face-unpatched` (renamed “42–44 not responding”) until the fault is found. Do not delete them.
+
+## Channels 8–12 as attributes (2026-12-08)
+
+The Hog drives face lights with values on ch9–12 (one look: dimmer 255/205, RGB 180/255/103, then 128/63/50/143). These channels are now raw 0–255 attributes, so a Hog look can be copied byte for byte. The names follow Chauvet's 12Ch chart (manual Rev. 14):
+
+| Ch | Attribute | Function |
+|---|---|---|
+| 8 | `strobe` | 0–10 no function, then slow → fast |
+| 9 | `vcw` | virtual colour wheel; 0–5 no function |
+| 10 | `cct` | colour temperature; 0–5 no function, then 100 K bands of 7 values from 2800 K at 6 to 5600 K at 203, wider bands to 8000 K at 245–255 |
+| 11 | `hue` | 0 = 0, 1–255 = −25…25 |
+| 12 | `rotator` | gobo rotator; 0–127 index |
+
+* **Preview.** It shows `cct` as the matching white (`reveCctKelvin`, `kelvinRGB` in `public/fixture-colors.js`); `vcw` and `hue` are not previewed.
+* **Plain colours.** A plain colour (`fixture.set {color}` without `cct`/`vcw`) clears them, so the RGB/amber/mint mix shows again.
+* **3200 K palette.** Palette **Warm white 3200K** (`reve-3200k`) is added once by migration where face lights exist. For the Rêve it sets `cct: 38` (the 3200–3300 K band) with RGB, amber and mint at 0; other types get #ffc58a. Palettes can carry `cct` (top level or per profile).
+* **Not checked on a unit.** Whether the Rêve mixes RGBAM with its CCT channel or replaces it, and how the Hog's 128/63/50/143 compare with this chart (128 on ch9 would be "Dk Magenta"), has not been tried on a fixture. Check one in the room before relying on it.

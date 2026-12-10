@@ -88,3 +88,26 @@ Like Hog 4's mark cues. The operator saw Hill come up with its MH7 gobos and col
 Readback: `runtime.stack.next` has `mark:true` and `marked` (how many fixtures are moved in dark right now). The built-in assistant sets `entry.mark` through `page.save` (its tool list is full).
 
 On the desk, a marked entry shows a blue **Mark** badge. Right-click a cue row: **Mark: move in dark before this cue** / **Stop marking**. Right-click a page: **Mark every cue (move in dark)** / **Stop marking every cue**.
+
+## Releasing one page, and pages that release the others (2026-12-08)
+
+* **Releasing one page or cue.** `page.release {id, fade?}` and `cue.release {id, fade?}` let go of one page's running cues, or one cue, while everything else keeps running. Both are now trigger commands (`trigger.save`), and LiveStage can send them as OSC: `/stagelight/page/release s:page [f:fade]` and `/stagelight/cue/release s:cue [f:fade]`. Use these, not `cue.stop` (which stops everything), to end an old page's looping effect.
+* **Release other pages.** Set `releaseOthers: true` on a page, or on one entry to override the page. A GO on it first releases every cue running from other pages, with the entry's fade. Library and master cues (no page) and held flashes stay. A new section then never inherits an old page's looks or effects, such as a looping position effect making fixed positions "dance".
+* **Unlayered effects keep position.** A track with no `layer` whose effect does not move heads (`static`, the colour and intensity effects) keeps the pan/tilt under it. Until 2026-12-08 it rebuilt position from each head's home, so every flash of a static track jumped moving heads to home and back. Position effects (sweep, orbit, figure8, path, ballyhoo) and `params.pointA` still set position.
+
+## Notes: a MIDI part in one track (2026-12-08)
+
+The `notes` effect (layer `intensity`) plays a list of hits from one track, instead of one track per note:
+
+```json
+{"fixtures":["401","402","403","404"],"effect":"notes","layer":"intensity","start":0,"duration":32,"fadeIn":0,"fadeOut":0,
+ "params":{"brightness":1,"attack":0.02,"decay":0.25,
+  "events":[{"t":0.0,"d":0.1,"i":0},{"t":0.5,"is":[1,2],"v":0.7},{"t":1.0}]}}
+```
+
+* **One event per note.** `t` is the start in seconds from the track's start. `d` is how long the note is held (default 0). `i` is one fixture, as an index into the track's fixture order; `is` is several. With neither, the note hits every fixture. `v` is the level, 0–1 (default 1).
+* **Hit shape.** Each hit rises over `attack`, holds for `d` (at least the attack), then falls to 0 over `decay` (default 0.15 s). Overlapping hits on one fixture take the loudest, never summing past full.
+* **Colour and level.** On a lit look the hits modulate its level, and the colour comes from the look underneath. On dark fixtures they rise from dark, at `brightness`.
+* **Limits.** Up to 8,000 events per track. The events are sorted once and searched, so 4,000 notes cost well under the 4 ms tick budget (tested in `tests/notes-effect.test.mjs`).
+* **Tracks per cue.** A cue now takes up to 256 tracks (was 64).
+* **Fade fix.** An intensity-layer effect on a dark fixture now rises with the track's `fadeIn` and falls with its `fadeOut`. Before 2026-12-08 it jumped straight to full and the fades never ramped. On a lit fixture it still blends between the fixture's level and the effect.

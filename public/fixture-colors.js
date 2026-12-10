@@ -26,6 +26,7 @@ export function outputRGB(profile,requested,white=0,fixture={},state={}){
   return slot?hexRGB(slot.color):[1,1,1]; // Unsaved wheel positions have no verified preview color.
  }
  const wheel=nearestWheel(profile,requested);if(wheel)return wheel.rgb;
+ if(profile==='reveE3'&&state.cct>5)return kelvinRGB(reveCctKelvin(state.cct));
  if(profile==='reveE3'&&(state.amber!==undefined||state.mint!==undefined)){const a=state.amber??white,m=state.mint??white;return requested.map((c,i)=>Math.max(0,Math.min(1,c+a*[.55,.33,0][i]+m*[.33,.55,.38][i])))}
  // Venue Tetra RGBA (tetra12, tetraBar, tetraBarZone): the amber LED, or white driving it, adds amber light.
  if(profile==='tetra12'||profile==='tetraBar'||profile==='tetraBarZone'){const a=state.amber??white;return requested.map((c,i)=>Math.max(0,Math.min(1,c+a*[1,.6,0][i])))}
@@ -56,3 +57,10 @@ export function bandSwatch(bands){
  const hex=rgb=>'#'+rgb.map(c=>Math.round(c*255).toString(16).padStart(2,'0')).join('');
  return bands.length>1?'linear-gradient(90deg,'+bands.flatMap((rgb,i)=>[`${hex(rgb)} ${i*100/bands.length}%`,`${hex(rgb)} ${(i+1)*100/bands.length}%`]).join(',')+')':hex(bands[0]);
 }
+
+// Rêve E-3 colour temperature channel (ch10) → Kelvin, from Chauvet's Color Temperature DMX Chart (manual Rev. 14):
+// 0–5 no function, then 100 K bands of 7 values from 2800 K at 6 up to 5600 K at 203, then wider bands to 8000 K at 245–255.
+export function reveCctKelvin(v){if(!(v>5))return null;if(v<210)return 2800+100*Math.floor((v-6)/7);return [[245,8000],[238,7500],[231,7000],[224,6500],[217,6000],[210,5700]].find(([at])=>v>=at)[1]}
+// Approximate sRGB (0–1) of white light at a colour temperature (Tanner Helland's fit), for the preview only.
+export function kelvinRGB(k){const t=k/100,c=v=>Math.max(0,Math.min(1,v/255));
+ const r=t<=66?255:329.698727446*Math.pow(t-60,-0.1332047592),g=t<=66?99.4708025861*Math.log(t)-161.1195681661:288.1221695283*Math.pow(t-60,-0.0755148492),b=t>=66?255:t<=19?0:138.5177312231*Math.log(t-10)-305.0447927307;return [c(r),c(g),c(b)]}

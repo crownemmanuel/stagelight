@@ -150,7 +150,11 @@ test('a group limit caps output after the master over cues, Highlight, programme
  await e.command('limit.set',{group:'face',max:.12});await e.command('limit.set',{group:'wide',max:.5});
  await e.command('cue.save',{cue:look('bright',['301','302','303','401'],{intensity:.9})});await e.command('cue.play',{id:'bright'});at(.1);
  assert.deepEqual(['301','302','303','401'].map(id=>frame(id).intensity),[.12,.12,.12,.5],'each fixture takes its lowest limit');
- await e.command('fixture.set',{ids:['301'],values:{intensity:1}});await e.command('selection.set',{ids:['302']});await e.command('highlight.set',{enabled:true});at(.2);assert.equal(frame('301').intensity,.12);assert.equal(frame('302').intensity,.12,'Highlight is capped too');
+ await e.command('fixture.set',{ids:['301'],values:{intensity:1}});await e.command('selection.set',{ids:['302']});await e.command('highlight.set',{enabled:true});at(.2);assert.equal(frame('301').intensity,.12);assert.equal(frame('302').intensity,1,'Highlight shows the highlighted fixture at full, past its limit (operator request 2026-12-08)');
+ assert.equal(frame('303').intensity,.12,'fixtures not highlighted keep their limit');
+ await e.command('highlight.set',{enabled:false});at(.25);assert.equal(frame('302').intensity,.12,'capped again once Highlight is off');
+ await e.command('find.start',{ids:['302','303']});at(.26);assert.equal(frame('302').intensity,1,'Find shows the found fixture at full');assert.equal(frame('303').intensity,.12);
+ await e.command('find.step',{direction:'next'});at(.27);assert.equal(frame('303').intensity,1);assert.equal(frame('302').intensity,.12);await e.command('find.stop');
  await e.command('highlight.set',{enabled:false});await e.command('preview.cue',{id:'bright'});at(.3);assert.equal(e.previewFrames.find(f=>f.id==='301').intensity,.12,'the preview shows what will go out');await e.command('preview.stop');
  await e.command('master.set',{value:.5});at(.4);assert.equal(frame('303').intensity,.12,'under the limit after the master: unchanged (.9 × .5 = .45 → .12)');assert.equal(frame('401').intensity,.45);
  await e.command('blackout.set',{enabled:true});at(.5);assert.equal(frame('301').intensity,0);await e.command('blackout.set',{enabled:false});

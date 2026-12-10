@@ -17,7 +17,7 @@ Arguments are OSC strings, int32 or float32 (bundles are accepted). Pages and cu
 
 | Address | Arguments | Does |
 |---|---|---|
-| `/stagelight/ping` | `[i:replyPort] [s:code]` | Replies `/stagelight/hello s:"StageLight" s:version i:armed s:runningPage s:runningCue i:catalogRevision` |
+| `/stagelight/ping` | `[i:replyPort] [s:code]` | Replies `/stagelight/hello s:"StageLight" s:version i:armed s:runningPage s:runningCue i:catalogRevision i:manualTakeover` (1 = the operator took over, see below) |
 | `/stagelight/catalog` | `[i:replyPort]` | Replies with everything another app can pick from (below) |
 | `/stagelight/go` | `[s:page] [s:requestId]` | GO the next cue of that page's cue list (default: the page that is running). Auto-follow cues continue by themselves. |
 | `/stagelight/go/cue` | `s:page s\|i:cue [s:requestId]` | GO a specific cue of a page (cue = entry ID, number or name). |
@@ -27,6 +27,8 @@ Arguments are OSC strings, int32 or float32 (bundles are accepted). Pages and cu
 | `/stagelight/blackout` | `i:0\|1` | Blackout off / on |
 | `/stagelight/master` | `f:0..1` (or 0..100) | Master level |
 | `/stagelight/play` | `s:cue [f:fade]` | Play a library cue outside any page |
+| `/stagelight/page/release` | `s\|i:page [f:fade]` | Release only the cues running from that page (their looks and effects); other pages keep running. Page by ID, name or number; fade default 1.5 s, 0 = cut |
+| `/stagelight/cue/release` | `s:cue [f:fade]` | Release one running library cue (ID or name); everything else keeps running |
 | `/stagelight/ledwall` | `s:media` | LED wall preview media (`off`) |
 | `/stagelight/trigger` | `s:name [s:requestId]` | Fire a **named trigger** (below) |
 | `/stagelight/look/get` | `[s:target] [i:replyPort] [s:requestId]` | Look Link: send the live look now ([LOOK-LINK.md](LOOK-LINK.md) §4) |
@@ -34,7 +36,7 @@ Arguments are OSC strings, int32 or float32 (bundles are accepted). Pages and cu
 | `/stagelight/feedback` | `s:messageId s:status s:summary` | Look Link: log the app's decision about a message StageLight sent |
 | `/stagelight/presets/begin` · `/item` · `/end` | `i:count [s:target]` · `s:id s:name [s:description]` · | Look Link: publish the app's preset list to StageLight's pickers |
 
-Errors are answered with `/stagelight/error s:address s:message`. Legacy `/lights/*` addresses still work. OSC can never arm physical output or edit the patch.
+Errors are answered with `/stagelight/error s:address s:message`. **Manual takeover:** while the operator has it on, every command that would change the show is ignored and answered with `/stagelight/error` naming it. Ping, hello and catalog still answer, and nothing is replayed when it's turned off (docs/MANUAL-TAKEOVER.md). Legacy `/lights/*` addresses still work. OSC can never arm physical output or edit the patch.
 
 ## Named triggers (recommended for sister apps)
 
@@ -54,7 +56,7 @@ So another app can offer StageLight's scenes, cues and triggers in a list instea
 | `/stagelight/catalog/page` | `s:pageId s:pageName i:pageNumber i:cueCount s:color` |
 | `/stagelight/catalog/cue` | `s:pageId i:cueNumber s:entryId s:cueName s:follow (manual\|auto) f:fadeSeconds`, one per cue-list entry, after its page |
 | `/stagelight/catalog/trigger` | `s:triggerId s:triggerName s:whatItDoes` (e.g. `GO Act One · cue 2 Sunrise`) |
-| `/stagelight/catalog/library` | `s:cueId s:cueName` (for `/stagelight/play`) |
+| `/stagelight/catalog/library` | `s:cueId s:cueName f:leadSeconds` (for `/stagelight/play`). `leadSeconds` is the cue's calibrated lead time: seconds from firing until its effect is seen (e.g. low fog travelling a long hose). Fire the cue that many seconds before the moment; 0 = immediate |
 | `/stagelight/catalog/zone` | `s:zoneId s:zoneName s:role i:fixtureCount` (Look Link zones) |
 | `/stagelight/catalog/end` | `i:revision` |
 

@@ -24,7 +24,8 @@ let token=null;const down=()=>Error(remote?`StageLight cannot be reached at ${ba
 async function execute(name,args){
  for(let attempt=0;;attempt++){
   if(!remote&&!token)try{token=(await fetch(base+'/api/session').then(r=>r.json())).token}catch{throw down()}
-  const auth=remote?(code?{authorization:'Bearer '+code}:{}):{'x-lights-token':token};
+  // x-stagelight-agent tells the engine these are an agent's commands, not the operator's (Manual takeover ignores them).
+  const auth=remote?(code?{authorization:'Bearer '+code}:{}):{'x-lights-token':token,'x-stagelight-agent':session};
   let response;try{response=await fetch(base+'/api/command',{method:'POST',headers:{'content-type':'application/json',...auth},body:JSON.stringify({command:name,args})})}catch{token=null;throw down()}
   const result=await response.json().catch(()=>({error:`The engine sent a reply that could not be read (HTTP ${response.status})`}));
   if(!remote&&response.status===403&&attempt===0&&/token/i.test(result.error??'')){token=null;continue}

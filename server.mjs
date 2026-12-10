@@ -18,6 +18,7 @@ import {WallLink} from './engine/wall.mjs';
 import {refuse} from './engine/ws.mjs';
 import {RemoteAccess} from './engine/remote.mjs';
 import {Peers,PEER_PORT} from './engine/peers.mjs';
+import {StageNet,STAGENET_PORT,STAGENET_COMMANDS} from './engine/stagenet.mjs';
 import {briefReply} from './mcp/brief.mjs';
 const root=path.dirname(fileURLToPath(import.meta.url));
 const port=Number(process.env.LIGHTS_PORT??1460);
@@ -69,7 +70,7 @@ async function readBody(req){
 // A file stream that fails part-way (file removed, disk error) ends that response, never the engine.
 const pipeFile=(stream,res)=>{stream.on('error',()=>res.destroy());stream.pipe(res)};
 // The built-in assistant runs its commands through the same queue as the desk, one at a time (docs/ASSISTANT.md).
-engine.assistant.exec=(name,args)=>execute(name,args,{lean:true});
+engine.assistant.exec=(name,args)=>execute(name,args,{lean:true,origin:{kind:'assistant'}});
 // Dropbox sends the browser back to this server after sign-in (register this exact address in the Dropbox app).
 engine.cloud.redirect=process.env.LIGHTS_DROPBOX_REDIRECT??`http://localhost:${port}/api/cloud/callback`;
 const json=(res,status,body)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(JSON.stringify(body))};
@@ -95,9 +96,12 @@ const server=http.createServer(async(req,res)=>{
   if(req.method==='POST'&&url.pathname==='/api/command'){
    if(req.headers['x-lights-token']!==token)return json(res,403,{error:'Missing session token'});
    const body=await readBody(req);let parsed;try{parsed=JSON.parse(body)}catch{return json(res,400,{error:'The request body is not valid JSON'})}
+   // MCP (mcp/server.mjs) names itself with x-stagelight-agent: its commands are an agent's, not the operator's (Manual takeover).
+   const agent=req.headers['x-stagelight-agent'],opts=typeof agent==='string'&&agent?{origin:{kind:'agent',session:agent.slice(0,64)}}:undefined;
    const {command,args={}}=parsed??{};// assistant.* never waits in the command queue (a provider call can take seconds; the queue carries GOs).
-   // cloud.* (Dropbox) and firebase.* talk to the internet (seconds on a slow network) and keep their own one-at-a-time queues.
-   return json(res,200,typeof command==='string'&&(command.startsWith('assistant.')||command.startsWith('cloud.')||command.startsWith('firebase.'))?await engine.command(command,args):await execute(command,args));
+   // cloud.* (Dropbox) and firebase.* talk to the internet (seconds on a slow network) and keep their own one-at-a-time queues;
+   // network.peers/test/add (StageNet) are read-only and may wait seconds on a silent computer, so they never hold up GO.
+   return json(res,200,typeof command==='string'&&(command.startsWith('assistant.')||command.startsWith('cloud.')||command.startsWith('firebase.')||STAGENET_COMMANDS.has(command))?await engine.command(command,args,opts):await execute(command,args,opts));
   }
   // Dropbox sign-in comes back here from the browser (docs/CLOUD-SYNC.md). No session token (it is a browser tab):
   // the one-time state StageLight put in the sign-in link is checked instead.
@@ -176,17 +180,17 @@ async function onOSC(msg,rinfo){
   const t0=performance.now(),row={at:new Date().toISOString(),from:`${rinfo.address}:${rinfo.port}`,address,args:args.slice(0,6).map(a=>typeof a==='string'?a.slice(0,60):a)};
   try{
    if(address==='/lights/ping'){reply('/lights/hello',[version,engine.output.armed?1:0],rinfo);row.ok=true;row.result='hello';continue}
-   const route=address.startsWith('/stagelight/')||address==='/stagelight'?routeOSC(address,args,engine.show,{stack:engine.stack,output:{armed:engine.output.armed},revision:engine.revision}):legacy(address,args);
+   const route=address.startsWith('/stagelight/')||address==='/stagelight'?routeOSC(address,args,engine.show,{stack:engine.stack,output:{armed:engine.output.armed},revision:engine.revision,takeover:engine.takeover.on}):legacy(address,args);
    if(route.reply){reply(...route.reply,rinfo,route.replyPort);row.ok=true;row.result='hello';continue}
    if(route.replies){for(const r of route.replies)reply(...r,rinfo,route.replyPort);row.ok=true;row.result=`${address.split('/')[2]} · ${route.replies.length} messages`;continue}
    // Look Link: an untargeted look request is answered to the sender; feedback and preset lists are recorded, never executed.
    if(route.lookReply){const burst=engine.lookReply(route.requestId);for(const r of burst)reply(...r,rinfo,route.replyPort);row.ok=true;row.result=`look · ${burst.length} messages`;continue}
    if(route.feedback){row.result=engine.feedback(route.feedback,rinfo.address);row.ok=true;continue}
    if(route.presets){row.result=engine.receivePresets(route.presets,rinfo);row.ok=true;continue}
-   const result=await execute(route.command,route.args,{lean:true});row.ok=true;row.result=result.duplicate?'duplicate':route.command;
+   const result=await execute(route.command,route.args,{lean:true,origin:{kind:'osc',ip:rinfo.address}});row.ok=true;row.result=result.duplicate?'duplicate':route.command;
    if(!loopback(rinfo.address))remoteAccess.record(rinfo.address,route.command,{via:'osc'});
    if(address.startsWith('/lights/'))reply('/lights/ack',[String(args[1]??''),route.command,result.duplicate?'duplicate':'accepted'],rinfo);
-  }catch(e){row.ok=false;row.result=e.message;engine.log('OSC rejected: '+e.message);reply(address.startsWith('/lights/')?'/lights/error':'/stagelight/error',[address,e.message.slice(0,200)],rinfo)}
+  }catch(e){row.ok=false;if(e.blocked?.code==='takeover')row.result='ignored · manual takeover';else{row.result=e.message;engine.log('OSC rejected: '+e.message)}reply(address.startsWith('/lights/')?'/lights/error':'/stagelight/error',[address,e.message.slice(0,200)],rinfo)}
   finally{row.ms=+(performance.now()-t0).toFixed(2);engine.netIn(row)}
  }
 }
@@ -230,7 +234,7 @@ const remoteRoute=async(req,res,{ip})=>{
   if(req.method==='POST'&&url.pathname==='/api/command'){
    const body=await readBody(req);let parsed;try{parsed=JSON.parse(body)}catch{return json(res,400,{error:'The request body is not valid JSON'})}
    const {command,args={}}=parsed??{};
-   const result=typeof command==='string'&&command.startsWith('assistant.')?await engine.command(command,args,{remote}):await execute(command,args,{remote});
+   const result=typeof command==='string'&&(command.startsWith('assistant.')||STAGENET_COMMANDS.has(command))?await engine.command(command,args,{remote}):await execute(command,args,{remote});
    return json(res,200,briefReply(command,result));
   }
   return json(res,404,{error:'Not found: remote access answers POST /api/command, GET /api/schema and GET /api/session'});
@@ -240,6 +244,10 @@ const remoteRoute=async(req,res,{ip})=>{
 // arming refuses while another StageLight already sends the same universes to the console, and Take over can stop it.
 const peerPort=process.env.LIGHTS_PEER_PORT??String(PEER_PORT);
 if(peerPort!=='off'&&Number.isInteger(Number(peerPort))){engine.peers=new Peers({port:Number(peerPort),log:m=>engine.log(m),state:()=>engine.peerState(),onYield:by=>engine.yieldOutput(by)});engine.peers.start().catch(e=>engine.log('StageLight finder: '+e.message))}
+// StageNet (engine/stagenet.mjs, docs/STAGENET.md): announces this StageLight to StageMics and LiveStage and lists them, on UDP
+// LIGHTS_STAGENET_PORT (default 1449, `off` disables). Read-only discovery; it never touches Art-Net.
+const stageNetPort=process.env.LIGHTS_STAGENET_PORT??String(STAGENET_PORT);
+if(stageNetPort!=='off'&&Number.isInteger(Number(stageNetPort))){engine.stagenet=new StageNet({port:Number(stageNetPort),dataDir,version,log:m=>engine.log(m),state:()=>engine.stageNetState()});engine.stagenet.start().catch(e=>engine.log('StageNet: '+e.message))}
 const remotePort=process.env.LIGHTS_REMOTE_PORT?Number(process.env.LIGHTS_REMOTE_PORT):null;
 const remoteAccess=new RemoteAccess({dataDir,portOverride:Number.isInteger(remotePort)&&remotePort>0?remotePort:null,log:m=>engine.log(m),route:remoteRoute,
  ports:()=>({osc:engine.net.listener?.port??engine.show.settings.osc?.port??1461,wall:wall?.listening?wall.port:null}),onChange:()=>listenOSC(engine.show.settings.osc),legacyLan:engine.show.settings.osc?.bind==='lan'});engine.remote=remoteAccess;

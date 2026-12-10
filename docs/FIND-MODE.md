@@ -20,3 +20,5 @@ What it steps through: the selection when two or more fixtures are selected, oth
 - Read back `runtime.find {active, index, total, id, name, profile, patch, group}`.
 
 Find is transient like Highlight: never recorded or saved, master and blackout still apply, and it reaches the rig only while output is armed. Art-Net has no acknowledgment, so the operator's eyes confirm which light it is.
+
+Group intensity limits (`limit.set`, such as the face lights' 12%) do not apply to the highlighted fixture while Highlight or Find is on, so a capped light shows at full while you look for it (operator request 2026-12-08). Every other fixture keeps its limit, and recording and previews stay limited.

@@ -25,6 +25,7 @@
       "../engine/": "app/engine/",
       "../public/": "app/public/",
       "../mcp/": "app/mcp/",
+      "../shared/": "app/shared/",
       "../server.mjs": "app/server.mjs",
       "../package.json": "app/package.json",
       "../data/show.json": "app/show-template.json"

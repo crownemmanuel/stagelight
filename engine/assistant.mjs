@@ -23,7 +23,8 @@ export const HUMAN_ONLY=new Set(['agent.hello','output.arm','resume.apply','resu
 // calibration.home rewrites where moving heads point at home: a rig calibration step for the person at the desk.
 // remote.status (docs/REMOTE-ACCESS.md) is network set-up the operator reads in Settings; remote.configure is HUMAN_ONLY.
 // cloud.status is left out for the 128-tool limit: show.summary carries the show file, and cloud sync is the operator's.
-const NOT_OFFERED=new Set(['wall.video.enable','wall.video.offset','wall.video.probe','calibration.home','page.mark','dmx.test','dmx.clear','fog.flash','remote.status','cloud.status','firebase.status']);
+// network.peers/test/add (StageNet, docs/STAGENET.md) are left out for the same limit: show-network visibility is in Settings and MCP.
+const NOT_OFFERED=new Set(['takeover.set','wall.video.enable','wall.video.offset','wall.video.probe','calibration.home','page.mark','dmx.test','dmx.clear','fog.flash','remote.status','cloud.status','firebase.status','network.peers','network.test','network.add']);
 // The code-effect contract, from the same source the MCP schema serves (engine/code-effects.mjs CODE_DOC).
 const list=o=>Object.entries(o).map(([k,v])=>`  ${k}: ${v}`).join('\n');
 const CODE_HELP=`Code effects: any effect the built-in list lacks\n${CODE_DOC.summary}\nSignature: ${CODE_DOC.signature}\nInputs:\n${list(CODE_DOC.inputs)}\nReturns (any of):\n${list(CODE_DOC.returns)}\nHelpers in scope:\n${list(CODE_DOC.helpers)}\nRules:\n${CODE_DOC.rules.map(r=>'  - '+r).join('\n')}\nExamples:\n${CODE_DOC.examples.slice(0,4).map(x=>`  ${x.name} (args ${JSON.stringify(x.args)}):\n    ${x.code.replaceAll('\n','\n    ')}`).join('\n')}`;
