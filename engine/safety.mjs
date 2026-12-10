@@ -6,9 +6,9 @@ const WHY={ENOSPC:'the disk is full',EDQUOT:'the disk quota is used up',EROFS:'t
 export const diskError=(e,file,what='save')=>Object.assign(Error(`Could not ${what} ${file}: ${WHY[e?.code]??e?.message??String(e)}${WHY[e?.code]?` (${e.code})`:''}`),{code:e?.code,cause:e});
 // Atomic write: a temporary file next to the target, flushed to disk, then renamed over it. A full disk or a read-only
 // folder leaves the old file untouched and no half-written temp file behind, and throws a clear error instead.
-export function writeAtomic(file,text){
+export function writeAtomic(file,text,mode=0o666){
  const tmp=`${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;let fd=null;
- try{fd=fs.openSync(tmp,'w');fs.writeSync(fd,text);fs.fsyncSync(fd);fs.closeSync(fd);fd=null;fs.renameSync(tmp,file)}
+ try{fd=fs.openSync(tmp,'w',mode);fs.writeSync(fd,text);fs.fsyncSync(fd);fs.closeSync(fd);fd=null;fs.renameSync(tmp,file)}
  catch(e){if(fd!==null)try{fs.closeSync(fd)}catch{}try{fs.rmSync(tmp,{force:true})}catch{}throw diskError(e,file)}
 }
 

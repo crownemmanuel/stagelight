@@ -126,12 +126,14 @@ export class Stage{
   if(f.profile==='tetraBar'||f.profile==='tetraBarZone'){const w=f.profile==='tetraBar'?1:.25;housing.scale.set(w/.4,.2,.18);barrel.geometry=this.geometry('barrelBar'+w,()=>new THREE.BoxGeometry(w*.96,.06,.06));barrel.position.y=.08;lens.geometry=this.geometry('lensBar'+w,()=>new THREE.BoxGeometry(w*.92,.012,.05));lens.position.y=.04}
   // Fog Fury Jett: a floor box, no head and no beam.
   if(f.profile==='fogjett'){housing.scale.set(.45,.3,.35);housing.position.y=.15;head.visible=false}
+  // Smart switch (plugin device, docs/PLUGINS.md): a small box with an indicator on top that glows while it is on. No beam, no light.
+  if(f.profile==='switch'){housing.scale.set(.5,.5,.5);head.visible=false;lens.geometry=this.geometry('lensSwitch',()=>new THREE.SphereGeometry(.05,10,8));root.add(lens);lens.position.y=.1}
   // House pendant: ceiling canopy, drop cord and a short cylindrical shade pointing straight down.
   if(f.profile==='pendant4'){housing.scale.set(.4,.2,.4);const cord=new THREE.Mesh(this.geometry('cord',()=>new THREE.CylinderGeometry(.008,.008,.3,4)),bodyMaterial);cord.position.y=-.15;root.add(cord);
    barrel.geometry=this.geometry('barrelPendant',()=>new THREE.CylinderGeometry(.12,.15,.22,16));barrel.position.y=-.05;lens.geometry=this.geometry('lensPendant',()=>new THREE.CylinderGeometry(.13,.13,.015,16));lens.position.y=-.17}
   // Real scene illumination makes dimmer changes visible on room surfaces too. Heads that may use it borrow one of the
   // pooled lights while they are among the brightest; the 49 face ellipsoidals and the house pendants draw beams and pools only.
-  const lit=f.enabled&&!['reveE3','pendant4','fogjett'].includes(f.profile);
+  const lit=f.enabled&&!['reveE3','pendant4','fogjett','switch'].includes(f.profile);
   const label=this.label(f.verified?f.id:(f.profile==='unknown'||f.profile==='pendant4')&&!f.id.startsWith('grid-pending-')&&!f.id.startsWith('generic-')?f.id+'?':'?');label.position.set(0,floor?.18:.32,0);root.add(label);
   const spot=new THREE.Mesh(this.geometry('spot',()=>new THREE.CircleGeometry(1,48).toNonIndexed()),new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0,depthWrite:false,fog:false,toneMapped:false,blending:THREE.NormalBlending}));spot.rotation.x=-Math.PI/2;spot.position.y=.015;spot.visible=false;this.scene.add(spot);
   this.nodes.set(f.id,{f,isMoving,lit,root,housing,head,lens,label,beams:[this.beam()],spot,light:null,frame:null,color:new THREE.Color(1,1,1),bands:[],bandKey:'solid',current:{intensity:0,color:[1,1,1],white:0,pan:f.calibration.home[0],tilt:f.calibration.home[1],zoom:.5,frost:0,prism:0}});
@@ -147,7 +149,7 @@ export class Stage{
  dispose(obj){obj.traverse(o=>{if(o.userData.ownGeometry)o.geometry?.dispose();if(o.material&&!Object.values(this.mats).includes(o.material)){o.material.map?.dispose();o.material.dispose()}})}
  setFixtures(fixtures){
  const keep=new Set(fixtures.map(f=>f.id));for(const [id,n] of this.nodes){if(keep.has(id))continue;for(const obj of [n.root,...n.beams,n.spot,...(n.plume?[n.plume]:[])]){this.scene.remove(obj);this.dispose(obj)}for(const slot of this.lights)if(slot.node===n)slot.node=null;this.nodes.delete(id)}this.targets=this.targets.filter(t=>keep.has(t.userData.id));
- this.fixtures=fixtures;for(const f of fixtures){const n=this.nodes.get(f.id);if(n){n.f=f;n.frame=null;n.lit=f.enabled&&!['reveE3','pendant4','fogjett'].includes(f.profile);n.root.position.fromArray(f.position);const floor=isFloorMounted(f);n.housing.position.y=floor?-.56:0;n.head.position.y=floor?-.33:-.23;n.label.position.y=floor?.18:.32}else this.makeFixture(f)}this.dirty=true}
+ this.fixtures=fixtures;for(const f of fixtures){const n=this.nodes.get(f.id);if(n){n.f=f;n.frame=null;n.lit=f.enabled&&!['reveE3','pendant4','fogjett','switch'].includes(f.profile);n.root.position.fromArray(f.position);const floor=isFloorMounted(f);n.housing.position.y=floor?-.56:0;n.head.position.y=floor?-.33:-.23;n.label.position.y=floor?.18:.32}else this.makeFixture(f)}this.dirty=true}
  // While the wall video link draws a stream (public/wall-video.js sets this.wall), engine frames go to its history and
  // it sets this.frames itself, delayed to each video frame's stamp. Without a stream this is the whole path, as before.
  update(frames,at){if(this.wall){this.wall.lights(frames,at);return}this.frames=frames;this.dirty=true}
@@ -219,6 +221,7 @@ export class Stage{
   if(this.alignmentPreview!==this.lastAlignment||this.haze!==this.lastHaze){this.lastAlignment=this.alignmentPreview;this.lastHaze=this.haze;this.dirty=true}
   for(const s of this.frames??[]){const n=this.nodes.get(s.id);if(!n)continue;const cur=n.current;if(n.frame!==s)this.resolveFrame(n,s);
    if(n.f.profile==='fogjett'){if(this.drawFog(n,s,now,dt))moving=true;continue}
+   if(n.f.profile==='switch'){const on=n.f.enabled&&(s.intensity??0)>1/255;if(on!==n.switchOn){n.switchOn=on;n.lens.material.color.set(on?0x3ddc84:0x2a3644)}n.spot.visible=false;n.lightIntensity=0;continue}
    for(const key of ['intensity','pan','tilt','zoom','frost','white']){const target=s[key]??0,delta=target-cur[key];if(Math.abs(delta)>1e-4){cur[key]+=delta*blend;moving=true}else cur[key]=target}
    cur.prism=s.prism;cur.opticalMode=s.opticalMode;
    const aligning=this.alignmentPreview?.id===s.id,bands=n.bands,color=n.color,intensity=aligning?Math.max(.5,cur.intensity):(n.f.enabled?cur.intensity:0);const origin=_origin.copy(n.root.position);origin.y+=n.head.position.y;
