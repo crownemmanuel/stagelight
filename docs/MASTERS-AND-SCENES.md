@@ -109,6 +109,10 @@ Recording a new cue (Save → Save as new cue, Record look, `cue.record`, `look.
 
 Pulling a master's fader (or `masters.level`) to 0 releases the cue that master started, whether its key, pad or fader started it, like a Hog playback fader. A cue started some other way, such as a page GO, is never released by a fader. A toggle or go master pressed while its level is 0 comes up at full, so it never runs invisibly holding its lights at zero (operator report 2026-11-01: Energy chase on master 8 at fader 0 blacked out the Praise heads).
 
+## Emptying a master while its cue runs — 2026-12-13
+
+A running cue belongs to the master that started it only while that master still holds the cue. Clearing a master (`masters.assign {clear:true}`), giving it another cue, or removing it with `masters.save` (also by undo, Open or a cloud pull) leaves its running cues playing as ordinary cues: its fader no longer scales or releases them, its priority no longer lifts them, and they retire like any other cue when newer cues take all their fixtures. Stop them from the cue list or with `cue.release`. Before this, an agent emptied master 3 while Face lights and Back Light up ran from it, and APC40 fader 3 still dimmed them.
+
 ## Masters that share a cue — 2026-11-01
 
 On 2026-11-01, *Back Light up* was on master 2 (kick), master 3 (lead, follow) and master 5 (tom). While the lead rode it at a low level, kicks showed nothing: a flash over another master's cue did nothing. Now a flash bumps the running cue to full while held (above). While one master holds a shared cue at **full**, though, a flash on another still cannot make it brighter.

@@ -216,6 +216,16 @@ export class Engine{
    for(const [id,keys] of keyed){const i=index.get(id),st=own.get(id);if(i===undefined||!st||(fullAge.get(id)??-1)>age)continue;const next={...states[i]};for(const key of keys){if(st[key]===undefined)delete next[key];else next[key]=key==='intensity'?st[key]*k:st[key]}states[i]=next}}
   return states;
  }
+ // A running cue belongs to the master that started it only while that slot still holds that cue. When a slot is cleared,
+ // given another cue or removed (masters.assign/save, undo, open, pull), its running cues keep playing as ordinary cues: its
+ // fader no longer scales or releases them, its priority no longer lifts them, and they can retire like any other cue.
+ // 2026-12-13: an agent cleared master 3 while Face lights and Back Light up ran from it, and APC40 fader 3 still dimmed them.
+ unlinkMasters(){const slots=this.show.masters?.slots??[],holds=new Map(slots.filter(m=>m.cue).map(m=>[m.id,m.cue]));
+  for(const r of this.running())if(r.master&&holds.get(r.master)!==r.cue.id)delete r.master;
+  for(const id of [...this.levels.keys()])if(!holds.has(id))this.levels.delete(id);
+  for(const id of [...this.faderOwned])if(!this.running().some(r=>r.master===id))this.faderOwned.delete(id);
+  for(const [id,cue] of [...this.flashes])if(holds.get(id)!==cue)this.flashes.delete(id);
+  for(const [id,cue] of [...this.bumps])if(holds.get(id)!==cue)this.bumps.delete(id)}
  levelOf(r){return !r.master||!this.levels.size||this.flashes.get(r.master)===r.cue.id||this.bumped(r.cue.id)?1:this.levels.get(r.master)??1}
  // A held flash bumps the cue it holds, whoever started it (bumps: slot → cue ID).
  bumped(cue){for(const c of this.bumps.values())if(c===cue)return true;return false}
@@ -704,7 +714,7 @@ export class Engine{
  // Opening and importing replace the whole show; this Mac's network settings stay and the old show is kept as a version.
  replaceShow(raw,reason){const next=migrate(copy(raw));next.settings=copy(this.show.settings);validateShow(next);if(this.dir&&reason==='before-import')writeAtomic(path.join(this.dir,'show-before-import-'+Date.now()+'.json'),JSON.stringify(this.show,null,2));this.versions.snapshot(this.show,reason);this.resetLive();this.update(s=>{for(const k of Object.keys(s))delete s[k];Object.assign(s,next)});this.undoShow=null}
  // The show object is replaced, never changed in place, so the one before an edit is kept by reference for show.undo.
- update(fn){const next=copy(this.show),prev=this.show;fn(next);if(next.groups?.some(g=>g.children))syncGroups(next);validateShow(next);this.show=next;this.revision++;this.undoShow={show:prev,revision:this.revision,label:this.editing??'edit'};this.save();this.versions.edited(this.show)}
+ update(fn){const next=copy(this.show),prev=this.show;fn(next);if(next.groups?.some(g=>g.children))syncGroups(next);validateShow(next);this.show=next;this.unlinkMasters();this.revision++;this.undoShow={show:prev,revision:this.revision,label:this.editing??'edit'};this.save();this.versions.edited(this.show)}
  appendEntry(s,pageId,cue,fade=2,after){const page=s.pages.find(p=>p.id===pageId);if(!page)throw Error('Unknown page');const id=shortId('entry'),at=after?page.cues.findIndex(e=>e.id===after):-1;page.cues.splice(at<0?page.cues.length:at+1,0,{id,cue,fade,follow:'manual'});return id}
  // What is seen right now (blind view while blind), with master removed, as look entries. Highlight is never recorded.
  // Cues record only what they light or what was changed (docs/MASTERS-AND-SCENES.md): a fixture at zero that nobody touched
