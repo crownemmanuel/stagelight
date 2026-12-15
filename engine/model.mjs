@@ -126,14 +126,12 @@ export function migrate(show){
  for(const c of show.cues){if(c.bpm!==undefined)continue;const m=/\bat\s+(\d+(?:\.\d+)?)\s*BPM\b/i.exec(c.description??'');if(m&&+m[1]>=20&&+m[1]<=400)c.bpm=+m[1]}
  show.settings.modules??={sound:{enabled:false},midi:{enabled:false,virtualPort:true}};
  syncGroups(show);
- // Intensity limits (docs/PRODUCTION-READINESS.md): the operator's standing rule is that the face lights never go above
- // 12% (2026-11-01). A show that has never had limits gets that for the face-lights group and for face-unpatched (42–44,
- // Rêve E-3 heads kept out of face-lights while they are faulty, but still sent DMX), once; after that show.limits is
- // the operator's to change (limit.set).
  // Rêve E-3 warm white from its own colour temperature channel (ch10 = 38: the 3200–3300 K band of Chauvet's chart). Added once
  // where face lights exist and no palette has that id; other fixture types get an approximate 3200 K RGB.
  if(show.fixtures?.some(f=>f.profile==='reveE3')&&Array.isArray(show.palettes)&&!show.palettes.some(p=>p.id==='reve-3200k'))show.palettes.push({id:'reve-3200k',name:'Warm white 3200K',color:'#ffc58a',profiles:[{profile:'reveE3',color:'#000000',amber:0,mint:0,cct:38}]});
- if(show.limits===undefined){const face=['face-lights','face-unpatched'].filter(id=>show.groups.some(g=>g.id===id));if(face.length)show.limits=face.map(group=>({group,max:.12}))}
+ // Intensity limits are only what the operator sets with limit.set: none are added by migration. The face lights' ~12%
+ // is a programming guideline (.claude/skills/face-light-levels), not a cap (operator, 2026-12-14).
+ show.limits??=[];
  return show;
 }
 const track=(group,effect,start,duration,params={})=>({group,effect,start,duration,params,fadeIn:1,fadeOut:1});

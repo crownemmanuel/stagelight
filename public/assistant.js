@@ -9,7 +9,7 @@ const SUGGESTIONS=[
  'Make a page called Opening with an intro, a build and a big chorus cue',
 ];
 const PROVIDER_NAMES={anthropic:'Anthropic (Claude)',openai:'OpenAI'};
-const KEY_HELP={anthropic:'console.anthropic.com → API keys',openai:'platform.openai.com → API keys'};
+const KEY_HELP={anthropic:{url:'https://console.anthropic.com/settings/keys',label:'console.anthropic.com → API keys'},openai:{url:'https://platform.openai.com/api-keys',label:'platform.openai.com → API keys'}};
 
 // A small, safe Markdown subset: escape first, then bold, inline code, lists and paragraphs.
 function markdown(text,esc){
@@ -67,7 +67,7 @@ export function mountAssistant({command,esc,icon,fillIcons,toast,store}){
     <p class="hint">Switching provider starts a new conversation.</p></section>
    <section><h3>API key</h3><div class="as-row"><input id="asKey" type="password" autocomplete="off" spellcheck="false" placeholder="${p.configured?'Saved ('+esc(p.keyHint)+'). Paste a new key to replace it':'Paste your '+esc(PROVIDER_NAMES[st.provider])+' API key'}"><button class="chip-button accent" id="asSaveKey">Save</button></div>
     <div class="as-row"><button class="chip-button" id="asCheck" ${p.configured?'':'disabled'}><span data-icon="check"></span>Check key</button>${p.configured?`<button class="chip-button" id="asRemoveKey"><span data-icon="trash"></span>Remove key</button>`:''}<span class="as-check" id="asCheckResult"></span></div>
-    <p class="hint">Get one at ${esc(KEY_HELP[st.provider])}. The key stays on this Mac in the data folder (an owner-only file). It is never saved in the show, its versions or exports, and only the last 4 characters are ever shown. Requests go straight from this Mac to ${esc(PROVIDER_NAMES[st.provider])} and are billed to that key.</p></section>
+    <p class="hint">Get one at <a href="${KEY_HELP[st.provider].url}" target="_blank" rel="noopener">${esc(KEY_HELP[st.provider].label)} ↗</a>. The key stays on this Mac in the data folder (an owner-only file). It is never saved in the show, its versions or exports, and only the last 4 characters are ever shown. Requests go straight from this Mac to ${esc(PROVIDER_NAMES[st.provider])} and are billed to that key.</p></section>
    <section><h3>Model</h3><div class="as-row"><select id="asModel" ${p.configured?'':'disabled'}>${options.map(m=>`<option value="${esc(m)}" ${m===p.model?'selected':''}>${esc(m)}</option>`).join('')}</select><button class="round-button small" id="asRefresh" title="Reload models from ${esc(PROVIDER_NAMES[st.provider])}" aria-label="Reload models" data-icon="restore" ${p.configured?'':'disabled'}></button></div>
     <p class="hint" id="asModelHint">${!p.configured?'Add a key to load the models it can use.':p.models?`${p.models.length} models from ${esc(PROVIDER_NAMES[st.provider])}.`:'Loading models from '+esc(PROVIDER_NAMES[st.provider])+'…'}</p></section>
    <section><h3>Reasoning level</h3><div class="segmented as-effort">${p.efforts.map(e=>`<button data-effort="${e}" class="${e===p.effort?'active':''}">${e==='default'?'Auto':e==='xhigh'?'Extra high':e[0].toUpperCase()+e.slice(1)}</button>`).join('')}</div>

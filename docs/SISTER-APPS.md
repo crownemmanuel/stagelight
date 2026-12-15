@@ -17,7 +17,7 @@ Arguments are OSC strings, int32 or float32 (bundles are accepted). Pages and cu
 
 | Address | Arguments | Does |
 |---|---|---|
-| `/stagelight/ping` | `[i:replyPort] [s:code]` | Replies `/stagelight/hello s:"StageLight" s:version i:armed s:runningPage s:runningCue i:catalogRevision i:manualTakeover` (1 = the operator took over, see below) |
+| `/stagelight/ping` | `[i:replyPort] [s:code]` | Replies `/stagelight/hello s:"StageLight" s:version i:armed s:runningPage s:runningCue i:catalogRevision i:manualTakeover s:"timecode-v1"` (1 = the operator took over, see below) |
 | `/stagelight/catalog` | `[i:replyPort]` | Replies with everything another app can pick from (below) |
 | `/stagelight/go` | `[s:page] [s:requestId]` | GO the next cue of that page's cue list (default: the page that is running). Auto-follow cues continue by themselves. |
 | `/stagelight/go/cue` | `s:page s\|i:cue [s:requestId]` | GO a specific cue of a page (cue = entry ID, number or name). |
@@ -96,3 +96,13 @@ LiveStage can stream its wall picture (the **program** monitor by default, or it
 ## Readback and testing
 
 `lights_network_status` (and the Recent messages list) shows the listener (and whether a code is needed), every inbound message with sender, result and handling time in ms, and every outbound send. Measured on a MacBook (same machine, loopback): a GO sent over UDP is handled in ≈1 ms and its announcement arrives back in ≈2 ms median.
+
+## LiveStage media clock
+
+Only when hello argument 8 is `timecode-v1`, send `/stagelight/timecode s:page s:entry f:seconds i:state s:session i:seq [i:seek]` instead of GO for an opted-in cue. Use the usual GO references. Seconds are relative to that entry's GO, not the current auto-follow step. Use a unique session per sender process and increasing nonnegative 32-bit sequence numbers across all its pages. Send on changes and about four times a second.
+
+For an ordinary GO send exactly zero seconds in state 1. A new anchor received paused or at nonzero elapsed time is a silent seek. Append integer 1 on every seek, especially when landing exactly on a playing boundary or moving across a short auto-follow. Omit it on ordinary playback.
+
+Use state 1 for play, 0 to pause, -1 to detach and continue locally, -2 to release owned runs before the anchor. A manual entry ends the chain. Advance a manually timed page by sending its next anchor with its own elapsed time. Playing clocks coast between packets, paused clocks stay paused. Normal GO and first forward crossings can send actions. Scrubbing skips intermediate GOs and does not replay sends. A desk stop or manual GO blocks continuing heartbeats. Detach before restarting a stopped anchor at zero. Manual takeover still gates external control. No sync state is saved in the show.
+
+MCP `lights_page_timecode` takes `{id,entry,seconds,state,session,seq}` with internal IDs and optional integer `seek` (0 or 1). Read `result` for stale or ignored packets and `runtime.timecode` via `lights_status` for the last anchor, active and blocked flags. The resolved entry and current phase are in runtime.stack and runtime.running.

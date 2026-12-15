@@ -144,7 +144,7 @@ test('a restart while armed (look held) offers Resume, which brings back every r
  }finally{fs.rmSync(dir,{recursive:true,force:true})}
 });
 
-// ── Intensity limits: the face lights never above 12% (operator rule, enforced in the engine since 2026-11-01) ──
+// ── Intensity limits: only what the operator sets (the face lights' ~12% is a guideline, not a cap, since 2026-12-14) ──
 test('a group limit caps output after the master over cues, Highlight, programmer and preview; blackout and kills still win',async()=>{
  const {e,at,frame}=rig();await e.command('master.set',{value:1});await e.command('group.save',{id:'face',name:'Face',fixtures:['301','302','303']});await e.command('group.save',{id:'wide',name:'Wide',fixtures:['303','401']});
  await e.command('limit.set',{group:'face',max:.12});await e.command('limit.set',{group:'wide',max:.5});
@@ -165,12 +165,13 @@ test('a group limit caps output after the master over cues, Highlight, programme
  await e.command('performance.lock',{enabled:true});await assert.rejects(e.command('limit.set',{group:'wide',max:.2}),/performance lock/);
 });
 
-test('the face lights are capped at 12% in any show that has the group and never had limits, including the live show\'s Special · light up at 18%',async()=>{
+test('no intensity limit is added by migration: the face lights can go above 12% unless the operator sets a limit',async()=>{
  const {migrate}=await import('../engine/model.mjs');const show=JSON.parse(fs.readFileSync('data/show.json','utf8'));delete show.limits;
- const m=migrate(show);if(!m.groups.some(g=>g.id==='face-lights'))return;assert.deepEqual(m.limits,[{group:'face-lights',max:.12}]);
- const kept=migrate({...structuredClone(show),limits:[]});assert.deepEqual(kept.limits,[],'an operator who removed every limit keeps it that way');
+ const m=migrate(show);assert.deepEqual(m.limits,[]);
+ const kept=migrate({...structuredClone(show),limits:[{group:'face-lights',max:.12}]});assert.deepEqual(kept.limits,[{group:'face-lights',max:.12}],'a limit the operator set is kept');
+ if(!m.groups.some(g=>g.id==='face-lights'))return;
  const {e,at,frame}=rig();e.show=m;e.revision++;const face=e.show.groups.find(g=>g.id==='face-lights').fixtures;await e.command('master.set',{value:1});
- await e.command('cue.save',{cue:look('special',face.slice(0,10),{intensity:.18})});await e.command('cue.play',{id:'special'});at(.1);assert.ok(face.slice(0,10).every(id=>frame(id).intensity===.12));
+ await e.command('cue.save',{cue:look('special',face.slice(0,10),{intensity:.18})});await e.command('cue.play',{id:'special'});at(.1);assert.ok(face.slice(0,10).every(id=>Math.abs(frame(id).intensity-.18)<1e-9));
 });
 
 // ── Audit log growth (docs/PRODUCTION-READINESS.md) ──
@@ -336,9 +337,7 @@ test('a bump never outlives its master being cleared, re-assigned or removed whi
  assert.equal(e.bumps.size,0,'removing the slot drops its bump');await assert.rejects(e.command('masters.trigger',{slot:'m2',down:false}),/Unknown master/);at(.3);assert.equal(frame('401').intensity,.2);
 });
 
-test('face lights kept out of face-lights while faulty (face-unpatched, 42–44) get the 12% limit too; a dead-clock input logs its loss once',async()=>{
- const {migrate}=await import('../engine/model.mjs');const show=JSON.parse(fs.readFileSync('data/show.json','utf8'));delete show.limits;const face=show.groups.find(g=>g.id==='face-lights');
- if(face){show.groups.push({id:'face-unpatched',name:'42–44 not responding',fixtures:[face.fixtures.at(-1)]});face.fixtures=face.fixtures.slice(0,-1);assert.deepEqual(migrate(show).limits,[{group:'face-lights',max:.12},{group:'face-unpatched',max:.12}])}
+test('a dead-clock input logs its loss once',async()=>{
  const {e,say,restore}=await soundRig({stale:40,reopen:20},{mute:true});try{
   say({ev:'audio',ok:true,device:'Dante Virtual Soundcard',channels:64});say({ev:'meter',input:-20,levels:{}});
   for(let i=0;i<4;i++){await wait(80);say({ev:'audio',ok:true,device:'Dante Virtual Soundcard',channels:64})}

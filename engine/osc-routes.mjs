@@ -4,9 +4,10 @@ import {zoneFixtures} from './model.mjs';
 // Pages and cues may be named by ID, by name (case-insensitive) or by 1-based number, as string or int.
 export const OSC_VERSION='0.3.0';
 export const OSC_ADDRESSES=[
- ['/stagelight/ping','[i:replyPort] [s:code]','Reply /stagelight/hello s:StageLight s:version i:armed s:page s:cue i:catalogRevision i:manualTakeover (1 = the operator took over: show-changing commands are ignored)'],
+ ['/stagelight/ping','[i:replyPort] [s:code]','Reply /stagelight/hello s:StageLight s:version i:armed s:page s:cue i:catalogRevision i:manualTakeover (1 = the operator took over: show-changing commands are ignored) s:timecode-v1'],
  ['/stagelight/catalog','[i:replyPort]','Reply with every page, cue, named trigger and library cue (/stagelight/catalog/begin … /end), so another app can offer them in pickers'],
  ['/stagelight/go','[s:page] [s:requestId]','GO the next cue on a page (default: the running page)'],
+ ['/stagelight/timecode','s:page s:entry f:seconds i:state s:session i:seq [i:seek]','Media clock from entry GO: 1 play, 0 pause, -1 detach, -2 release'],
  ['/stagelight/go/cue','s:page s|i:cue [s:requestId]','GO a specific cue of a page cue list; auto-follow continues from it'],
  ['/stagelight/back','','Previous cue on the running page'],
  ['/stagelight/stop','[f:fade]','Stop playback, fade to dark'],
@@ -72,9 +73,13 @@ export function routeOSC(address,args,show,runtime){
  const a=args,need=(page)=>{if(!page)throw Error('Unknown page');return page};
  switch(address.replace(/\/+$/,'')){
   case '/stagelight/ping':{const pg=runtime.stack&&show.pages.find(p=>p.id===runtime.stack.page),e=pg?.cues.find(x=>x.id===runtime.stack.entry);
-   return {reply:['/stagelight/hello',['StageLight',OSC_VERSION,runtime.output.armed?1:0,pg?.name??'',e?(e.label??show.cues.find(c=>c.id===e.cue)?.name??''):'',runtime.revision??0,(runtime.takeover===true||runtime.takeover?.on===true)?1:0]],replyPort:replyPort(a[0])}}
+   return {reply:['/stagelight/hello',['StageLight',OSC_VERSION,runtime.output.armed?1:0,pg?.name??'',e?(e.label??show.cues.find(c=>c.id===e.cue)?.name??''):'',runtime.revision??0,(runtime.takeover===true||runtime.takeover?.on===true)?1:0,"timecode-v1"]],replyPort:replyPort(a[0])}}
   case '/stagelight/catalog':return {replies:catalog(show,runtime.revision??0),replyPort:replyPort(a[0])};
   case '/stagelight/go':{const page=a.length&&text(a[0]).trim()?need(findPage(show,a[0])):show.pages.find(p=>p.id===runtime.stack?.page);if(!page)throw Error('Name a page: /stagelight/go "<page>"');return {command:'page.go',args:{id:page.id,...requestId(a[1])}}}
+  case '/stagelight/timecode':{
+   const page=need(findPage(show,a[0])),entry=findEntry(show,page,a[1]);
+   if((a.length!==6&&a.length!==7)||!entry)throw Error('Expected page, entry, seconds, state, session, sequence and optional seek flag');
+   return {command:'page.timecode',args:{id:page.id,entry:entry.id,seconds:a[2],state:a[3],session:a[4],seq:a[5],...(a.length===7?{seek:a[6]}:{})}}}
   case '/stagelight/go/cue':{const page=need(findPage(show,a[0])),entry=findEntry(show,page,a[1]);if(!entry)throw Error(`No cue ${text(a[1])} on ${page.name}`);return {command:'page.go',args:{id:page.id,entry:entry.id,...requestId(a[2])}}}
   case '/stagelight/back':return {command:'page.back',args:{}};
   case '/stagelight/stop':{const f=num(a[0]);return {command:'cue.stop',args:f===undefined?{}:{fade:Math.max(0,Math.min(10,f))}}}

@@ -125,7 +125,7 @@ export class Joystick{
  // (the first selected fixture's programmer value, else what is on stage): until the dial passes that level nothing
  // changes, so a dial left anywhere never makes the lights jump. A new selection has to be picked up again. It ends
  // Highlight, which would hide the level. It is
- // fixture.set like the desk's intensity slider, so limits (face lights 12%), master and blackout still apply on top.
+ // fixture.set like the desk's intensity slider, so group limits, master and blackout still apply on top.
  dial(level){
   const prev=this.dialAt;this.dialAt=level;if(this.cfg().dial==='none')return;
   const e=this.engine,ids=e.selection.ids;if(!ids.length){this.dialOn=false;return}

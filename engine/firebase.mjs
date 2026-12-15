@@ -88,7 +88,7 @@ export class FirebaseSync{
  async auth(){return {authorization:'Firebase '+await this.idToken()}}
  objectUrl(p){return `${this.endpoints().storage}/${enc(p)}`}
  async getJson(p){const t=await this.http('GET',this.objectUrl(p)+'?alt=media',{headers:await this.auth(),what:`Reading ${p}`});if(t===null)return null;try{return JSON.parse(t)}catch{throw Error(`${p} in the cloud is not readable JSON`)}}
- async putJson(p,value){const r=await this.http('POST',`${this.endpoints().storage}?name=${enc(p)}`,{headers:{...await this.auth(),'content-type':'application/json'},body:JSON.stringify(value),what:`Writing ${p}`});if(r===null)throw Error(`Writing ${p}: the bucket ${this.config.storageBucket} was not found`)}
+ async putJson(p,value){const r=await this.http('POST',`${this.endpoints().storage}?name=${enc(p)}`,{headers:{...await this.auth(),'content-type':'application/json'},body:JSON.stringify(value),what:`Writing ${p}`});if(r===null)throw Error(`Writing ${p}: the bucket ${this.config.storageBucket} does not exist in project ${this.config.projectId}. Create it in Firebase → Storage, or put the name of a bucket that exists (LiveStage's works) in Change the keys`)}
  async exists(p){return (await this.http('GET',this.objectUrl(p),{headers:await this.auth(),what:`Checking ${p}`}))!==null}
  async remove(p){await this.http('DELETE',this.objectUrl(p),{headers:await this.auth(),what:`Removing ${p}`})}
  async listPrefixes(prefix){
@@ -114,8 +114,11 @@ export class FirebaseSync{
   if(forget){this.config={apiKey:null,projectId:null,storageBucket:null,emulator:null,email:null,uid:null,refreshToken:null,links:{}};this.token=null;this.latest=null;this.pending=null;if(this.file)fs.rmSync(this.file,{force:true});this.log('Firebase keys forgotten on this Mac');return {configured:false}}
   if(config!==undefined){const c=typeof config==='string'?parseFirebaseConfig(config):config&&typeof config==='object'&&config.apiKey&&config.projectId?{apiKey:config.apiKey,projectId:config.projectId,storageBucket:config.storageBucket??`${config.projectId}.firebasestorage.app`}:null;
    if(!c)throw Error('That is not a Firebase web app config: it needs apiKey, projectId and storageBucket (Project settings → General → Your apps → Config).');
-   const changed=c.apiKey!==this.config.apiKey||c.projectId!==this.config.projectId||c.storageBucket!==this.config.storageBucket;Object.assign(this.config,c);
-   if(changed){this.config.refreshToken=null;this.config.uid=null;this.config.email=null;this.config.links={};this.token=null;this.latest=null;this.pending=null}}
+   // A new project or API key is a new sign-in; a new bucket in the same project keeps it (the token is the project's)
+   // but starts the file links afresh, since the shows there are other shows.
+   const account=c.apiKey!==this.config.apiKey||c.projectId!==this.config.projectId,bucket=c.storageBucket!==this.config.storageBucket;Object.assign(this.config,c);
+   if(account){this.config.refreshToken=null;this.config.uid=null;this.config.email=null;this.token=null}
+   if(account||bucket){this.config.links={};this.latest=null;this.pending=null}}
   if(emulator!==undefined){const e=parseEmulator(emulator);if(JSON.stringify(e)!==JSON.stringify(this.config.emulator)){this.config.emulator=e;this.config.refreshToken=null;this.token=null;this.latest=null}}
   this.save();this.log('Firebase cloud settings changed');return {configured:this.configured,projectId:this.config.projectId,emulator:this.config.emulator};
  }
@@ -184,7 +187,7 @@ export class FirebaseSync{
   const inCloud=new Set(prev?.files?.map(f=>f.sha256)??[]),entries=[];let uploaded=0,bytes=0,done=0;
   for(const f of files){this.progress={phase:'upload',done:done++,total:files.length,key:f.key};const sha=await sha256File(f.file);entries.push({key:f.key,sha256:sha,size:f.size});
    if(inCloud.has(sha)||await this.exists(`${PREFIX}media/${sha}`))continue;
-   await this.retry(async()=>{const r=await this.http('POST',`${this.endpoints().storage}?name=${enc(PREFIX+'media/'+sha)}`,{headers:{...await this.auth(),'content-type':'application/octet-stream','content-length':String(f.size)},body:Readable.toWeb(fs.createReadStream(f.file)),timeout:MEDIA_TIMEOUT,what:`Uploading ${f.key}`});if(r===null)throw Error(`Uploading ${f.key}: the bucket was not found`)});
+   await this.retry(async()=>{const r=await this.http('POST',`${this.endpoints().storage}?name=${enc(PREFIX+'media/'+sha)}`,{headers:{...await this.auth(),'content-type':'application/octet-stream','content-length':String(f.size)},body:Readable.toWeb(fs.createReadStream(f.file)),timeout:MEDIA_TIMEOUT,what:`Uploading ${f.key}`});if(r===null)throw Error(`Uploading ${f.key}: the bucket ${this.config.storageBucket} does not exist in project ${this.config.projectId}`)});
    inCloud.add(sha);uploaded++;bytes+=f.size}
   return {entries,uploaded,alreadyThere:entries.length-uploaded,megabytesUploaded:Math.round(bytes/1e5)/10};
  }

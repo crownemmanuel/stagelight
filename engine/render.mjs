@@ -133,6 +133,8 @@ const CONTINUOUS=['intensity','white','amber','mint','pan','tilt','zoom','frost'
 export function blendState(a,b,k){
  if(!a)return b;const st={...(k<.5?a:b)};
  for(const key of CONTINUOUS)if(typeof a[key]==='number'&&typeof b[key]==='number')st[key]=a[key]*(1-k)+b[key]*k;
+ // Fog and fan fade like intensity; a side without them counts as 0 (a fog effect starting from a look with no fog value).
+ for(const key of ['fog','fan'])if(typeof a[key]==='number'||typeof b[key]==='number'){const v=(a[key]??0)*(1-k)+(b[key]??0)*k;if(v||key in a||key in b)st[key]=v}
  st.color=mix(a.color,b.color,k);return st;
 }
 export function blend(from,to,k){const byId=new Map(from.map(s=>[s.id,s]));return to.map(s=>blendState(byId.get(s.id),s,clamp(k)))}

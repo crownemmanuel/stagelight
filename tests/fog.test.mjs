@@ -49,3 +49,18 @@ test('dmx.test sends raw values over everything while armed; dmx.clear and disar
  await e.command('dmx.clear',{id:'2301'});assert.equal(ch()[0],0);assert.equal(e.runtime().dmxTest,undefined);
  await e.command('dmx.test',{id:'2301',channels:{'1':255}});await e.command('output.disarm');assert.equal(e.dmxTest.size,0,'disarm clears it');
 });
+
+test('a code effect can pulse V-Fog fog: a dark puff, then a lit puff in the effect colour (operator 2026-12-14)',async()=>{
+ const {e,bytes,at}=await rig();
+ const code='const cycle = 2 * (p.burst + p.gap), k = t % cycle, first = k < p.burst, second = k >= p.burst + p.gap && k < 2 * p.burst + p.gap;\nreturn {fog: first || second ? p.fog : 0, intensity: second ? 1 : 0, color: rgb(p.color)};';
+ const params={code,args:{fog:.17,burst:.5,gap:1},color:'#ff0000'};
+ const r=await e.command('effect.test',{params,fixtures:['2301']});assert.equal(r.ok,true,r.error);assert.ok(r.sets.includes('fog'));
+ await e.command('preset.save',{preset:{id:'fog-pulse',name:'Fog pulse',icon:'haze',effect:'code',layer:'intensity',params}});
+ await e.command('fx.apply',{fixtures:['2301'],preset:'fog-pulse'});
+ // fx.apply fades the effect in (manual fade), so read the second cycle (3 s long): fog fades in from 0 like intensity.
+ at(.2);assert.ok(bytes()[0]>0&&bytes()[0]<43,'fog fades in with the effect');
+ at(3.2);let b=bytes();assert.equal(b[0],43,'first puff: fog 17%');assert.equal(b[1],0,'no light');
+ at(4);b=bytes();assert.equal(b[0],0,'off between puffs');
+ at(4.7);b=bytes();assert.equal(b[0],43,'second puff');assert.deepEqual(b.slice(1,4),[255,0,0],'lit in the effect colour');
+ await e.command('blackout.set',{enabled:true});at(4.7);assert.equal(bytes()[0],0,'blackout still zeroes fog');
+});

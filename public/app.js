@@ -131,7 +131,7 @@ function sortedGroups(){return [...show.groups].sort((a,b)=>{const ia=GROUP_ORDE
 const parentOf=id=>show.groups.find(g=>g.children?.includes(id)),childGroups=g=>(g.children??[]).map(c=>show.groups.find(x=>x.id===c)).filter(Boolean);
 let openGroups=new Set((store.get('openGroups','')||'').split(',').filter(Boolean)),gridParent=store.get('gridParent','')||null;
 const toggleOpen=id=>{openGroups.has(id)?openGroups.delete(id):openGroups.add(id);store.set('openGroups',[...openGroups].join(','));drawGroups()};
-function idsForGroup(id=group){return id==='all'?show.fixtures.filter(f=>f.enabled).map(f=>f.id):show.groups.find(g=>g.id===id)?.fixtures??[]}
+function idsForGroup(id=group){return id?.startsWith?.('fx:')?[id.slice(3)]:id==='all'?show.fixtures.filter(f=>f.enabled).map(f=>f.id):show.groups.find(g=>g.id===id)?.fixtures??[]}
 // Show mode can swap the 3D stage for big group tiles; the visualizer is fully paused while hidden. Library mode puts
 // the cue library in the stage's place until a cue is previewed (libPeek), which shows the stage again.
 function applyStageView(){
@@ -161,16 +161,19 @@ setInterval(()=>{if(visWin&&!visOut())dockVisualizer()},1000);
 // Park (docs/PARK.md): which of a group's fixtures are held.
 const parkedSet=()=>new Set((show?.parked??[]).map(p=>p.id)),parkedAll=g=>{const p=parkedSet();return g.fixtures.length>0&&g.fixtures.every(id=>p.has(id))},parkedSome=g=>{const p=parkedSet();return g.fixtures.some(id=>p.has(id))};
 function drawGroupGrid(){
- if(!show||$('#groupGrid').hidden)return;const parked=parkedSet();if(gridParent&&!show.groups.some(g=>g.id===gridParent&&g.children))gridParent=null;const inside=gridParent&&show.groups.find(g=>g.id===gridParent);
- const tiles=inside?[inside,...childGroups(inside)]:[{id:'all',name:'Every patched fixture',fixtures:show.fixtures.filter(f=>f.enabled).map(f=>f.id)},...sortedGroups().filter(g=>!parentOf(g.id))];
+ if(!show||$('#groupGrid').hidden)return;const parked=parkedSet();if(gridParent&&!show.groups.some(g=>g.id===gridParent))gridParent=null;const inside=gridParent&&show.groups.find(g=>g.id===gridParent);
+ // An opened plain group shows one tile per fixture (operator 2026-12-14: select one fixture inside a group).
+ const tiles=inside?[inside,...(inside.children?childGroups(inside):inside.fixtures.filter(id=>fixture(id)).map(id=>({id:'fx:'+id,fx:id,name:fixture(id).name,fixtures:[id]})))]:[{id:'all',name:'Every patched fixture',fixtures:show.fixtures.filter(f=>f.enabled).map(f=>f.id)},...sortedGroups().filter(g=>!parentOf(g.id))];
  const crumbs=[];for(let p=inside;p;p=parentOf(p.id))crumbs.unshift(p);
- $('#groupGrid').innerHTML=`${inside?`<nav class="grid-crumbs"><button data-grid-up="">${icon('chevron-left')}All groups</button>${crumbs.map(p=>`<span>›</span><button data-grid-up="${esc(p.id)}" ${p===inside?'class="here"':''}>${esc(p.name)}</button>`).join('')}</nav>`:''}<div class="tile-grid">${tiles.map(g=>`<button class="group-tile ${g.id===group?'active':''} ${g.color?'tinted':''}" data-tile="${esc(g.id)}" ${g.color?`style="--g:${esc(g.color)}"`:''} title="Click to select · Shift-click to add"><div class="tile-head"><strong>${esc(g.id==='all'?'All':g===inside?'All '+shortGroup(g).toLowerCase():inside?childLabel(g,inside):shortGroup(g))}</strong><span>${g.fixtures.length}</span></div>${g.children&&g!==inside?`<span role="button" tabindex="0" class="tile-open" data-tile-open="${esc(g.id)}" title="Open: its ${g.children.length} groups">${icon('group')}${g.children.length} groups ${icon('chevron-right')}</span>`:''}<small>${esc(g.name)}</small><div class="tile-dots">${g.fixtures.slice(0,32).map(id=>`<i data-tile-dot="${esc(id)}" ${parked.has(id)?'class="parked"':''}></i>`).join('')}${g.fixtures.length>32?`<em>+${g.fixtures.length-32}</em>`:''}</div><div class="tile-foot"><div class="tile-level"><i data-tile-level="${esc(g.id)}"></i></div><b data-tile-pct="${esc(g.id)}">0%</b>${g.id==='all'?'':`<span role="button" tabindex="0" class="tile-kill" data-tile-kill="${esc(g.id)}" title="Kill: turns this group off over every cue, scene and master until you press it again">Kill</span>`}</div></button>`).join('')}<button class="group-tile new-tile" id="newGroupTile"><span>${icon('plus')}</span><strong>New group</strong><small>${selected.length?`From the ${selected.length} selected, or pick fixtures`:'Pick fixtures'}</small></button></div>`;
+ $('#groupGrid').innerHTML=`${inside?`<nav class="grid-crumbs"><button data-grid-up="">${icon('chevron-left')}All groups</button>${crumbs.map(p=>`<span>›</span><button data-grid-up="${esc(p.id)}" ${p===inside?'class="here"':''}>${esc(p.name)}</button>`).join('')}</nav>`:''}<div class="tile-grid">${tiles.map(g=>`<button class="group-tile ${g.fx?(selected.length===1&&selected[0]===g.fx?'active':selected.includes(g.fx)?'picked':''):g.id===group?'active':g.id!=='all'&&!group&&g.fixtures.length&&g.fixtures.every(x=>selected.includes(x))?'picked':''} ${g.color?'tinted':''}" data-tile="${esc(g.id)}" ${g.color?`style="--g:${esc(g.color)}"`:''} title="Click to select · Shift-click to add or take out"><div class="tile-head"><strong>${esc(g.fx?g.fx:g.id==='all'?'All':g===inside?'All '+shortGroup(g).toLowerCase():inside?childLabel(g,inside):shortGroup(g))}</strong><span>${g.fixtures.length}</span></div>${g.children&&g!==inside?`<span role="button" tabindex="0" class="tile-open" data-tile-open="${esc(g.id)}" title="Open: its ${g.children.length} groups">${icon('group')}${g.children.length} groups ${icon('chevron-right')}</span>`:!g.fx&&g.id!=='all'&&g!==inside&&g.fixtures.length>1?`<span role="button" tabindex="0" class="tile-open" data-tile-open="${esc(g.id)}" title="Open: pick its fixtures one by one">${icon('list')}${g.fixtures.length} fixtures ${icon('chevron-right')}</span>`:''}<small>${esc(g.name)}</small><div class="tile-dots">${g.fixtures.slice(0,32).map(id=>`<i data-tile-dot="${esc(id)}" ${parked.has(id)?'class="parked"':''}></i>`).join('')}${g.fixtures.length>32?`<em>+${g.fixtures.length-32}</em>`:''}</div><div class="tile-foot"><div class="tile-level"><i data-tile-level="${esc(g.id)}"></i></div><b data-tile-pct="${esc(g.id)}">0%</b>${g.id==='all'||g.fx?'':`<span role="button" tabindex="0" class="tile-kill" data-tile-kill="${esc(g.id)}" title="Kill: turns this group off over every cue, scene and master until you press it again">Kill</span>`}</div></button>`).join('')}<button class="group-tile new-tile" id="newGroupTile"><span>${icon('plus')}</span><strong>New group</strong><small>${selected.length?`From the ${selected.length} selected, or pick fixtures`:'Pick fixtures'}</small></button></div>`;
  $$('[data-tile-open]').forEach(b=>b.onclick=e=>{e.stopPropagation();gridParent=b.dataset.tileOpen;store.set('gridParent',gridParent);drawGroupGrid()});
  $$('[data-grid-up]').forEach(b=>b.onclick=e=>{e.stopPropagation();gridParent=b.dataset.gridUp||null;store.set('gridParent',gridParent??'');drawGroupGrid()});
- $('#newGroupTile').onclick=()=>groupEditor(null);$$('[data-tile]').forEach(b=>bindGroupMenu(b,b.dataset.tile));
+ $('#newGroupTile').onclick=()=>groupEditor(null);$$('[data-tile]').forEach(b=>{if(!b.dataset.tile.startsWith('fx:'))bindGroupMenu(b,b.dataset.tile)});
  $$('[data-tile-kill]').forEach(b=>b.onclick=e=>{e.stopPropagation();const g=show.groups.find(x=>x.id===b.dataset.tileKill);quiet(command('kill.set',{group:g.id}).then(r=>{paintKills();toast(r.created.killed?`${shortGroup(g)} killed: off over everything until you press Kill again.`:`${shortGroup(g)} is back.`)}))});
  paintKills();
- $$('[data-tile]').forEach(b=>b.onclick=e=>{if(b.dataset.longPress){delete b.dataset.longPress;return}const id=b.dataset.tile;if(!e.shiftKey)return selectGroup(id);const ids=[...new Set([...selected,...idsForGroup(id)])];applySelection(ids);quiet(command('selection.set',{ids}))});
+ $$('[data-tile]').forEach(b=>b.onclick=e=>{if(b.dataset.longPress){delete b.dataset.longPress;return}const id=b.dataset.tile;if(id.startsWith('fx:')){const f=id.slice(3),ids=e.shiftKey?(selected.includes(f)?selected.filter(x=>x!==f):[...selected,f]):[f];applySelection(ids,group);quiet(command('selection.set',{ids}));return drawGroupGrid()}if(!e.shiftKey)return selectGroup(id);
+  // Shift-click adds a group's fixtures to the selection, or takes them out when they are all in already (operator 2026-12-14).
+  const add=idsForGroup(id),all=add.length&&add.every(x=>selected.includes(x)),ids=all?selected.filter(x=>!add.includes(x)):[...new Set([...selected,...add])];applySelection(ids);quiet(command('selection.set',{ids}));drawGroupGrid()});
  liveKey='';paint(runtime);
 }
 // Killed groups: their tile turns red and its Kill button reads Killed (runtime.kills, from the desk, APC40 or MCP).
@@ -592,7 +595,7 @@ function headerHTML(info,override=false){
  const overridden=selected.filter(id=>progOverrides(runtime)[id]).length;
  return `<div class="prog-head">${override?`<button class="round-button small" id="backToCues" aria-label="Back to cue list" data-icon="left"></button>`:''}<div><h2>${esc(selectionTitle())}</h2><small>${overridden?`<span class="dot-live"></span>${overridden} ${runtime.blind?.enabled?'changed in blind':'overridden'}`:runtime.blind?.enabled?'Blind · edits are not live':mode==='show'?'Following the cue':'Following the cue'}</small></div><button class="chip-button" id="releaseSelected" ${overridden?'':'disabled'} title="Fade these fixtures back to the cue"><span data-icon="release"></span>Clear</button></div>`;
 }
-const attrRead=(key,value)=>key.startsWith('colorWheel')?`${Math.round(value)} DMX`:key==='pan'||key==='tilt'?String(Math.round(value*255)):Math.round(value*100)+'%';
+const attrRead=(key,value)=>key==='prismRotation'?(Math.abs(value)<.005?'Stopped':`${value>0?'CW':'CCW'} ${Math.round(Math.abs(value)*100)}%`):key.startsWith('colorWheel')?`${Math.round(value)} DMX`:key==='pan'||key==='tilt'?String(Math.round(value*255)):Math.round(value*100)+'%';
 const slider=(key,label,ic,value,{min=0,max=1,step=.01,big=false}={})=>{const pos=key==='pan'||key==='tilt',scale=pos?255:1;return `<div class="slider ${big?'big':''}"><span class="slider-icon" data-icon="${ic}" title="${label}"></span><div class="slider-body"><div class="slider-head"><label for="attr-${key}">${label}</label><output data-read="${key}">${attrRead(key,value)}</output></div><input id="attr-${key}" data-attr="${key}" type="range" min="${min*scale}" max="${max*scale}" step="${pos?1:step}" value="${value*scale}"></div></div>`};
 const section=(title,ic,inner,extra='')=>`<section class="prop"><h3><span data-icon="${ic}"></span>${title}${extra}</h3>${inner}</section>`;
 // Fog (vertical foggers, profile fogjett): a Fog level (ch1) of its own, beside Level (LED brightness), plus Flash fog (fog.flash):
@@ -624,6 +627,8 @@ function secBeam(info,compact=false){
  // A profile can name its prisms (prismNames), e.g. the R3s: prism 1 = 5-face narrow spread, prism 2 = 8-face, both = wide.
  const {has200,has7R}=info,single=has200||has7R,pn=moverProfile?schema.profiles[moverProfile]?.prismNames??{}:{},prisms=[[0,'Single'],[1,pn[1]??(hasMH7?'4-facet':has7R&&!has200?'8-face':has200&&!has7R?'3-face':'Prism 1')],...(single?[]:[[2,pn[2]??(hasMH7?'8-facet':'Prism 2')]]),...(hasMH7||single?[]:[[3,pn[3]??'Both']])];
  html+=`<div class="icon-choices">${prisms.map(([v,label])=>`<button class="choice ${(st.prism??0)===v?'active':''}" data-prism="${v}">${prismIcon(v)}<span>${label}</span></button>`).join('')}</div>`;
+ // Prism rotation (prismRotation, −1 CCW … 0 stopped … 1 CW) for types whose encoder drives it (operator 2026-12-14: "make its beam rotate").
+ if(!compact&&(st.prism??0)>0&&moverProfile&&schema.profiles[moverProfile]?.attributes?.includes('prismRotation'))html+=slider('prismRotation','Prism rotation','orbit',st.prismRotation??0,{min:-1,max:1});
  if(!compact)html+=(hasMH7?slider('zoom','Zoom','zoom',st.zoom??.5):'')+slider('focus','Focus','focus',st.focus??.5)+slider('frost','Frost','frost',st.frost??0)+(has200||has7R?slider('goboShake','Gobo shake','twinkle',st.goboShake??0):'')+(hasMH7?`<details class="more"><summary>${icon('info')}MH7 notes</summary><p>Static gobos work in Beam mode; Spot parks the wheel. Frost switches on at 50%. Colors snap to the nearest wheel slot. Preview beams are illustrative.</p></details>`:'');
  if(!compact)html+=beamPool(info);
  return section('Beam','beam',html);
@@ -1673,6 +1678,9 @@ async function networkSheet(){
 // ── App updates (desktop app only): the app checks GitHub; installing is always the operator's call ──
 // The app (src-tauri/src/updater.rs) refuses to install while output is armed and restarts the engine on the new code.
 const shell=window.__TAURI_INTERNALS__;let update=null,updateBusy=false;
+// In the desktop app a link that opens a new window (guides, key pages) does nothing on its own: the engine opens it
+// in the default browser (help.open). In a browser the link works as usual.
+if(shell)document.addEventListener('click',e=>{const a=e.target.closest?.('a[target="_blank"]');if(!a||e.defaultPrevented||!schema?.commands?.['help.open'])return;e.preventDefault();command('help.open',{url:a.href}).catch(()=>{})},true);
 async function checkUpdate(quiet=true){
  if(!shell)return null;
  try{update=await shell.invoke('update_check')}catch(e){if(!quiet)throw e;return null}
@@ -1840,7 +1848,9 @@ $('#dialog').addEventListener('close',()=>{deskLearning=null;if($('#dialog').con
 // B, T). A held master key flashes until it is let go. Keys are ignored only while typing in a text field or while a
 // dialog is open: a slider or checkbox that still has focus does not swallow them. Holding a key never repeats an action.
 let gotoText='',gotoTimer=null;
-function setGoto(t){gotoText=t;clearTimeout(gotoTimer);const el=$('#gotoHud');if(el){el.hidden=!t;if(t){const p=page(),e=entryByNumber(p,t);el.innerHTML=`<small>Go to cue</small><strong>${esc(t)}</strong><span>${e?esc(entryName(e)):p?'No cue '+esc(t)+' on '+esc(p.name):'No page chosen'}</span><kbd>Enter</kbd>`}}if(t)gotoTimer=setTimeout(()=>setGoto(''),5000)}
+function setGoto(t){gotoText=t;clearTimeout(gotoTimer);const el=$('#gotoHud');if(el){el.hidden=!t;if(t){const p=page(),e=entryByNumber(p,t);const fx=fixture(t);el.innerHTML=`<small>Go to cue</small><strong>${esc(t)}</strong><span>${e?esc(entryName(e)):p?'No cue '+esc(t)+' on '+esc(p.name):'No page chosen'}</span><kbd>Enter</kbd>${fx?`<span>Fixture ${esc(fx.name)}</span><kbd>⇧ Enter</kbd>`:''}`}}if(t)gotoTimer=setTimeout(()=>setGoto(''),5000)}
+// Digits then Shift+Enter select that fixture by its number (operator 2026-12-14), like typing it on a Hog.
+function selectByNumber(){const n=gotoText;setGoto('');if(!fixture(n))return toast(`There is no fixture ${n}.`,'error');applySelection([n],group);quiet(command('selection.set',{ids:[n]}));drawGroupGrid()}
 function runGoto(){const e=entryByNumber(page(),gotoText),n=gotoText;setGoto('');if(e)go(e.id);else toast(`There is no cue ${n} on this page.`,'error')}
 document.addEventListener('keydown',e=>{
  // macOS stops sending keyup for other keys while ⌘ is down, so a flash held into a ⌘ shortcut would stick.
@@ -1857,7 +1867,7 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Escape'&&gotoText){setGoto('');return}
  if(e.key==='Escape'&&runtime?.find?.active&&$('#masterPop').hidden){quiet(command('find.stop'));return}
  if(e.key==='Escape'){if(!$('#masterPop').hidden)closeMasterPop();else if(!$('#ctxMenu').hidden){closeMenu()}else if(runtime?.preview){stopPreview()}else if(aligning){cancelAlignment();drawSide()}else if(!$('#menu').hidden)$('#menu').hidden=true;else if(ledOpen){ledOpen=false;drawLedTray()}else if(selected.length){applySelection([]);quiet(command('selection.set',{ids:[]}))}return}
- if(e.key==='Enter'&&gotoText){e.preventDefault();runGoto();return}
+ if(e.key==='Enter'&&gotoText){e.preventDefault();if(e.shiftKey)selectByNumber();else runGoto();return}
  if(e.code==='Space'){e.preventDefault();if(e.repeat)return;if(e.shiftKey&&runtime?.blind?.enabled)goLive();else $('#goButton').click()}
  else if(e.key==='Backspace'){e.preventDefault();if(gotoText)setGoto(gotoText.slice(0,-1));else if(!e.repeat)$('#backButton').click()}
  else if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&!onRange&&paneShown()==='masters'){e.preventDefault();pageBank(e.key==='ArrowLeft'?-1:1)}

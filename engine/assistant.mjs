@@ -16,7 +16,7 @@ export const PROVIDERS={
 // and output addresses, and the assistant's own set-up (so it can never widen its own permissions).
 // schema is left out because it is very large (the tools are the commands, and the code-effect contract is in the system
 // prompt). status is allowed only one part at a time (only / ids): see run().
-export const HUMAN_ONLY=new Set(['agent.hello','output.arm','resume.apply','resume.dismiss','show.import','show.open','show.folder.set','show.restore','performance.lock','output.configure','network.configure','schema','modules.reload','show.reveal','show.autosave','controller.reset','remote.configure','cloud.configure','cloud.login','cloud.logout','cloud.sync','cloud.resolve','cloud.open','firebase.configure','firebase.login','firebase.logout','firebase.push','firebase.pull','firebase.versions','plugin.enable','plugin.login','plugin.logout']);
+export const HUMAN_ONLY=new Set(['agent.hello','output.arm','resume.apply','resume.dismiss','show.import','show.open','show.folder.set','show.restore','performance.lock','output.configure','network.configure','schema','modules.reload','show.reveal','help.open','show.autosave','controller.reset','remote.configure','cloud.configure','cloud.login','cloud.logout','cloud.sync','cloud.resolve','cloud.open','firebase.configure','firebase.login','firebase.logout','firebase.push','firebase.pull','firebase.versions','plugin.enable','plugin.login','plugin.logout']);
 // Left out of the assistant's tools only (MCP agents keep them): the wall video link's switch and calibration
 // (docs/WALL-VIDEO.md) are visualizer plumbing, not show operation, and providers accept at most 128 tools. wall.video.status stays.
 // page.mark is a shortcut for entry.mark, which the assistant sets with page.save.
@@ -27,7 +27,7 @@ export const HUMAN_ONLY=new Set(['agent.hello','output.arm','resume.apply','resu
 // plugin.devices, and plugin.sync is the operator's. To make room within 128 tools, the desk's sound meter keep-alive and the
 // MIDI / controller hardware tests are left out too (they are bench tools, not show operation).
 // network.peers/test/add (StageNet, docs/STAGENET.md) are left out for the same limit: show-network visibility is in Settings and MCP.
-const NOT_OFFERED=new Set(['plugin.list','plugin.sync','sound.meter','midi.test','controller.test','wall.video.enable','wall.video.offset','wall.video.probe','calibration.home','page.mark','dmx.test','dmx.clear','fog.flash','remote.status','cloud.status','firebase.status','takeover.set','network.peers','network.test','network.add']);
+const NOT_OFFERED=new Set(['plugin.list','plugin.sync','sound.meter','midi.test','controller.test','wall.video.enable','wall.video.offset','wall.video.probe','calibration.home','page.mark','dmx.test','dmx.clear','fog.flash','remote.status','cloud.status','firebase.status','takeover.set','network.peers','network.test','network.add','page.timecode']);
 // The code-effect contract, from the same source the MCP schema serves (engine/code-effects.mjs CODE_DOC).
 const list=o=>Object.entries(o).map(([k,v])=>`  ${k}: ${v}`).join('\n');
 const CODE_HELP=`Code effects: any effect the built-in list lacks\n${CODE_DOC.summary}\nSignature: ${CODE_DOC.signature}\nInputs:\n${list(CODE_DOC.inputs)}\nReturns (any of):\n${list(CODE_DOC.returns)}\nHelpers in scope:\n${list(CODE_DOC.helpers)}\nRules:\n${CODE_DOC.rules.map(r=>'  - '+r).join('\n')}\nExamples:\n${CODE_DOC.examples.slice(0,4).map(x=>`  ${x.name} (args ${JSON.stringify(x.args)}):\n    ${x.code.replaceAll('\n','\n    ')}`).join('\n')}`;

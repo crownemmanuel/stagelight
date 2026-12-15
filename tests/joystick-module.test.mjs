@@ -84,7 +84,7 @@ test('Joystick dial sets the selection intensity only once moved and picked up, 
  await e.command('modules.set',{joystick:{enabled:true,dial:'none'}});await dial(.1);assert.ok(Math.abs(e.overrides[other].intensity-.41)<.002,'dial none does nothing');
 });
 
-test('Joystick dial still respects a group limit such as the face lights 12%',async t=>{
+test('Joystick dial still respects a group limit such as 12% on a group',async t=>{
  const e=new Engine({output:output()});t.after(async()=>{await e.mods?.close();e.mods=null});
  const lamp=e.show.fixtures.find(f=>f.profile==='colorado').id;await e.command('group.save',{id:'jface',name:'Face stand-in',fixtures:[lamp]});const face={fixtures:[lamp]};
  await e.command('limit.set',{group:'jface',max:.12});

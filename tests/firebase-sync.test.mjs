@@ -139,3 +139,11 @@ test('an expired sign-in asks to sign in again',async()=>{
  const fb=fakeFirebase(),{e}=mac(fb,'Home Mac');await signIn(e);await e.command('show.save',{name:'Sunday'});
  fb.revoke();e.firebase.token=null;await assert.rejects(e.command('firebase.push'),/expired: sign in again/);assert.equal(e.runtime().firebase.state,'signed-out');
 });
+
+test('a new bucket in the same project keeps the sign-in; a new project signs out',async()=>{
+ const fb=fakeFirebase(),{e}=mac(fb,'Home Mac');await signIn(e);
+ await e.command('firebase.configure',{config:CONFIG.replace('demo-stagelight.firebasestorage.app','demo-stagelight-livestage')});
+ let st=await e.command('firebase.status');assert.equal(st.storageBucket,'demo-stagelight-livestage');assert.equal(st.signedIn,true,'same project: still signed in');
+ await e.command('firebase.configure',{config:CONFIG.replaceAll('demo-stagelight','other-project')});
+ st=await e.command('firebase.status');assert.equal(st.signedIn,false,'another project needs its own sign-in');
+});

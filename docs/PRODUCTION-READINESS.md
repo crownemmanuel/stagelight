@@ -59,7 +59,9 @@ Arming was refused whenever anything played, so getting the rig back took `cue.s
 - **What Resume leaves out.** A cue a held flash started (a key or a sound hit) is a moment, not part of the look, so it is not restored: nothing would let go of it. A follow trigger's cue comes back with the sound itself.
 - **Resume restores everything else first and arms output last,** so the first packet out is the whole look. It no longer fires the page entry's sends: the old resume re-sent ProPresenter its MIDI note. `resume.apply` returns how many cues came back and which are no longer in the show.
 
-### Intensity limits (operator rule: face lights at most 12%)
+### Intensity limits
+
+> **2026-12-14:** the automatic 12% face-light limit is removed. Keep face lights around 12% as a programming guideline (`.claude/skills/face-light-levels`); the operator may go higher. Limits are now only what `limit.set` sets. The notes below describe the earlier behaviour.
 
 - **The cap.** `limit.set {group, max}` / `lights_limit_set` caps a group's output. It applies after the grand master, park and kills, over every cue, scene, master, the programmer, Highlight and the preview. Blackout and kills still reach zero.
 - **Overlaps and edits.** A fixture in several limited groups takes the lowest limit. Deleting a group drops its limit. Changing limits is a show edit, so the performance lock refuses it.

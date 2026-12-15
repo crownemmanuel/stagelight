@@ -72,7 +72,7 @@ test('#5 Rêve E-3 channels 8–12 are attributes; the 3200 K palette uses its c
 });
 
 test('#6 a group limit holding fixtures below what is asked is reported',async()=>{
- const e=fresh(),face=e.show.groups.find(g=>g.id==='face-lights').fixtures.slice(0,3);assert.ok(e.show.limits.some(l=>l.group==='face-lights'&&l.max===.12),'the 12 % rule stays');
+ const e=fresh(),face=e.show.groups.find(g=>g.id==='face-lights').fixtures.slice(0,3);assert.ok(!e.show.limits.some(l=>l.group==='face-lights'),'no face-light cap unless the operator sets one');await e.command('limit.set',{group:'face-lights',max:.12});
  e.tick();assert.ok(!e.health().some(h=>h.id==='limit:face-lights'));
  await e.command('master.set',{value:1});await e.command('fixture.set',{ids:face,values:{intensity:.2}});e.tick();
  const h=e.health().find(h=>h.id==='limit:face-lights');assert.ok(h);assert.match(h.message,/3 fixtures capped at 12% by the group limit \(asked for up to 20%\)/);

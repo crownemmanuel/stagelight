@@ -81,3 +81,12 @@ test('show file commands are MCP tools',async()=>{
  for(const n of ['lights_show_files','lights_show_save','lights_show_open','lights_show_folder_set','lights_show_reveal'])assert.ok(byName[n],n);
  assert.equal(byName.lights_show_files.annotations.readOnlyHint,true);assert.deepEqual(byName.lights_show_open.inputSchema.required,['name']);
 });
+
+test('help.open opens https pages and the desk guides in the browser, nothing else',async()=>{
+ const {e}=rig(),opened=[];e.openHook=u=>opened.push(u);
+ assert.deepEqual(await e.command('help.open',{url:'https://www.dropbox.com/developers/apps'}),{opened:'https://www.dropbox.com/developers/apps'});
+ await e.command('help.open',{url:'http://127.0.0.1:1460/help/cloud-sync.html'});
+ assert.deepEqual(opened,['https://www.dropbox.com/developers/apps','http://127.0.0.1:1460/help/cloud-sync.html']);
+ for(const url of ['file:///etc/passwd','http://example.com/x','http://127.0.0.1:1460/api/command','javascript:alert(1)','https://u:p@example.com/'])await assert.rejects(e.command('help.open',{url}));
+ assert.equal(opened.length,2,'refused addresses open nothing');assert.ok(COMMANDS['help.open']&&!COMMANDS['help.open'].mutates);
+});

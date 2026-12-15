@@ -65,3 +65,14 @@ Replies are sized for an assistant's context:
 - Over MCP every command's reply carries a brief runtime (what is running, the programmer, errors) instead of every fixture's frame.
 
 On the venue show that takes a typical build conversation from several hundred KB per call down to under 1 KB per command and about 18 KB for the overview.
+
+## Fog from code — 2026-12-14
+A code effect may return `fog` and `fan` (0–1) for fog machines: the V-Fogs (`fogjett`, ch1 fog, its LEDs follow `intensity` and `color`) and the Cloud 9s. Fog is its own level, independent of intensity; blackout, kills and every dark state still zero it, and fades blend it like intensity (a look with no fog counts as 0). Example, the operator's V-Fog pulse: a dark puff, a pause, a puff lit in the effect colour, a pause, repeating:
+
+```js
+const cycle = 2 * (p.burst + p.gap), k = t % cycle;
+const first = k < p.burst, second = k >= p.burst + p.gap && k < 2 * p.burst + p.gap;
+return {fog: first || second ? p.fog : 0, intensity: second ? 1 : 0, color: rgb(p.color)};
+// args {fog: 0.17, burst: 0.5, gap: 1}
+```
+Started from the programmer (`fx.apply`) the manual fade swallows the first puff; in a cue track it starts at once.

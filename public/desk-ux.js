@@ -52,6 +52,7 @@ export function shortcutRows(masters,label,name=()=>''){
   {group:'Playback',keys:['Space'],action:'GO: run the next cue'},
   {group:'Playback',keys:['Backspace'],action:'Back: the previous cue'},
   {group:'Playback',keys:['1','…','Enter'],action:'Go to a cue by its number (digits that are not master keys)'},
+  {group:'Selection',keys:['1','…','Shift','Enter'],action:'Select a fixture by its number (e.g. 3104, then Shift+Enter)'},
   {group:'Playback',keys:['Esc'],action:'Close a menu, stop preview or find, then select none'},
   {group:'Desk',keys:[desk.clear?label(desk.clear):'—'],action:'Clear: fade manual changes back to the cues'},
   {group:'Desk',keys:[desk.highlight?label(desk.highlight):'—'],action:'Highlight the selected fixtures'},

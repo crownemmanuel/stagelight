@@ -77,6 +77,6 @@ test('Catalog lists pages, cues, triggers and library cues for pickers in other 
  assert.ok(by('/stagelight/catalog/library').some(([id])=>id==='amber'));
  // Every reply encodes as a normal OSC message.
  for(const [a,args] of r.replies)assert.equal(decodePacket(encodeOSC(a,args))[0].address,a);
- const hello=routeOSC('/stagelight/ping',[],e.show,rt).reply[1];assert.equal(hello.length,7);assert.equal(hello[5],rt.revision);assert.equal(hello[6],0,'7th: manual takeover off');
+ const hello=routeOSC('/stagelight/ping',[],e.show,rt).reply[1];assert.equal(hello.length,8);assert.equal(hello[7],"timecode-v1");assert.equal(hello[5],rt.revision);assert.equal(hello[6],0,'7th: manual takeover off');
  const before=rt.revision;await e.command('trigger.delete',{id:'chorus'});assert.ok(e.runtime().revision>before);
 });

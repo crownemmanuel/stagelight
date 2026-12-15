@@ -10,7 +10,8 @@ import vm from 'node:vm';
 import {performance} from 'node:perf_hooks';
 
 // What a code effect may return per fixture. Anything else is refused when the effect is saved and ignored while it runs.
-const UNIT=['intensity','white','amber','mint','pan','tilt','zoom','focus','frost','goboShake','movementSpeed'];
+// fog and fan (fog machines: V-Fogs, Cloud 9) were added 2026-12-14 for fog pulse effects; dark paths still zero them.
+const UNIT=['intensity','white','amber','mint','pan','tilt','zoom','focus','frost','goboShake','movementSpeed','fog','fan'];
 export const CODE_ATTRIBUTES=[...UNIT,'color','prismRotation','gobo','prism','opticalMode'];
 export const CODE_LIMITS={source:20000,args:32,frameMs:15,checkMs:60};
 const RESERVED=new Set(['code','args','step','stepAt','stepFade']);
@@ -174,7 +175,7 @@ export const CODE_DOC={
   ctx:'{time (seconds, not scaled by speed), duration, progress (0–1 through the track), bpm, beat (beats since the start, fractional), step (how many note-step hits so far, -1 before the first: advanced by masters.step or a master\'s step-mode sound trigger), sinceStep (seconds since that hit)}.'},
  returns:{
   intensity:'0–1. Multiplied by params.brightness when the preset sets one.',color:'[r, g, b] each 0–1, or "#rrggbb". Wheel fixtures take their nearest saved colour.',white:'0–1',amber:'0–1',mint:'0–1',
-  pan:'0–1 of the calibrated range. Move around the current aim with base.pan + offset; keep offsets small (0.02–0.08).',tilt:'0–1, as pan.',zoom:'0–1',focus:'0–1',frost:'0–1',gobo:'whole number 0–17 (0 = open)',goboShake:'0–1',prism:'0–3',prismRotation:'-1 to 1 (0 = still)',movementSpeed:'0–1',opticalMode:'"spot" or "beam"',
+  pan:'0–1 of the calibrated range. Move around the current aim with base.pan + offset; keep offsets small (0.02–0.08).',tilt:'0–1, as pan.',zoom:'0–1',focus:'0–1',frost:'0–1',gobo:'whole number 0–17 (0 = open)',goboShake:'0–1',prism:'0–3',prismRotation:'-1 to 1 (0 = still)',movementSpeed:'0–1',opticalMode:'"spot" or "beam"',fog:'0–1 fog output on fog machines (V-Fog fogjett ch1, Cloud 9); independent of intensity, which only lights a V-Fog\'s LEDs. Blackout and every dark state still zero it.',fan:'0–1 fan on fog machines that have one (Cloud 9).',
   note:'Return null (or nothing) to leave a fixture untouched this frame. Values out of range are clamped; anything not finite is dropped. A fixture only uses what its type has: pan on a wash is ignored.'},
  helpers:{
   math:'sin cos tan asin acos atan atan2 abs min max floor ceil round trunc sqrt cbrt pow exp log log2 sign hypot PI E TAU (Math.* also works)',

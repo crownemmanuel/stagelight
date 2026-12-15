@@ -10,6 +10,7 @@ show, so it is always right for the open show.
 | Space | GO: run the next cue (held down, it fires once) |
 | Backspace | Back: the previous cue (held down, it fires once) |
 | 1 … 9, then Enter | Go to that cue number on the current page. A readout over the stage shows the number and the cue's name; Backspace edits it, Esc cancels, it clears itself after 5 s. Digits that are master keys stay master keys. |
+| 1 … 9, then Shift+Enter | Select the fixture with that number (e.g. 3104). The readout shows the fixture name beside the cue. |
 | Esc | Close the go-to readout, a menu or the master editor; stop preview or Find; then select none |
 | C | Clear: fade manual changes back to the cues |
 | Shift+H | Highlight the selected fixtures |

@@ -1,3 +1,4 @@
+import {mediaClock,syncStatus,trackRun} from './timecode.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';
@@ -27,6 +28,11 @@ import {STAGENET_COMMANDS} from './stagenet.mjs';
 import {ManualTakeover,describeCommand} from './takeover.mjs';
 const copy=x=>structuredClone(x);
 // Show in Finder: select the file, or open the folder. Never waits on Finder.
+// help.open: only https pages and the desk's own guides, opened with macOS `open` (never a file or another scheme).
+export const helpUrl=raw=>{let u;try{u=new URL(raw)}catch{throw Error('Not a web address: '+raw)}
+ const local=u.protocol==='http:'&&['127.0.0.1','localhost'].includes(u.hostname)&&u.pathname.startsWith('/help/');
+ if(u.protocol!=='https:'&&!local)throw Error('Only https pages and the desk guides (/help/…) can be opened');if(u.username||u.password)throw Error('Addresses with a sign-in are not opened');return u.href};
+const openBrowser=url=>{if(process.platform!=='darwin')throw Error('Opening the browser works on macOS only: '+url);import('node:child_process').then(({spawn})=>spawn('open',[url],{stdio:'ignore',detached:true}).unref())};
 const reveal=(p,file)=>{if(process.platform!=='darwin')throw Error('Show in Finder works on macOS only: the file is at '+p);import('node:child_process').then(({spawn})=>spawn('open',file?['-R',p]:[p],{stdio:'ignore',detached:true}).unref())};
 // Master slots and their keys (show.masters). A key is on one slot or one desk shortcut at most.
 const DESK_KEYS={highlight:'Highlight',clear:'Clear',blackout:'Blackout',tap:'Tap tempo',stop:'Stop all'};
@@ -133,7 +139,7 @@ export class Engine{
   let t=this.elapsed();let cue=this.playback?.cue;
   if(cue&&t>=cue.duration){if(cue.loop)t%=cue.duration;else if(cue.hold)t=cue.duration-1e-6;else{if(!this.scene)this.held=copy(this.frames).map(darkFrame);else if(!this.layers.length)this.toFloor(this.sceneFade(),copy(this.raw??this.frames));this.log(`Cue complete · ${cue.name}`+(this.layers.length?'; the cue underneath takes over':this.scene?`; back to scene ${this.scene.name}`:'; intensity zero, final positions held.'));this.playback=this.layers.pop()??null;if(!this.playback)this.stack=null;cue=this.playback?.cue??null;this.mods?.changed();t=cue?this.sourceTime(this.playback):0}}
   let base=cue?this.composite(this.playback,this.layers):this.held?copy(this.heldLook()):this.floor();
-  if(this.transition){const tr=this.transition,k=Math.min(1,(now-tr.start)/Math.max(.001,tr.duration));const from=tr.from.cue?this.composite(tr.from,tr.from.layers??[]):tr.from.frames;base=tr.mark?blendMarked(from,base,k):blend(from,base,k);if(k>=1)this.transition=null}
+  if(this.transition){const tr=this.transition,k=Math.min(1,(tr.frozen??(now-tr.start))/Math.max(.001,tr.duration));const from=tr.from.cue?this.composite(tr.from,tr.from.layers??[]):tr.from.frames;base=tr.mark?blendMarked(from,base,k):blend(from,base,k);if(k>=1)this.transition=null}
   this.raw=base;let states=this.applyFx(applyOverrides(this.show,base,this.overrides),this.fx,now);
   // A release blends from captured frames to what is programmed now. Manual fades (fadeFrom) give a fixture its own clock in
   // r.own, so one fixture's change never restarts another's fade.
@@ -459,13 +465,14 @@ export class Engine{
  }
  activePage(){return this.stack&&this.show.pages.find(p=>p.id===this.stack.page)}
  stackIndex(page){const i=page.cues.findIndex(e=>e.id===this.stack.entry);return i>=0?i:this.stack.index}
- goEntry(page,index,fade){
+ goEntry(page,index,fade,mode){
   const entry=page.cues[index],cue=this.show.cues.find(c=>c.id===entry.cue);if(!cue)throw Error('Unknown cue '+entry.cue);
+  if(!mode&&this.mediaSync)this.mediaSync.blocked=true;
   // Release other pages (entry.releaseOthers, else page.releaseOthers): cues running from any other page fade out with this GO,
   // so a new section never inherits an old page's looks or effects. Library and master cues (no page) and held flashes stay.
-  if(entry.releaseOthers??page.releaseOthers)for(const r of this.running().filter(r=>r.page&&r.page!==page.id&&!this.flashes.has(r.master)))this.releaseCue(r,fade??entry.fade,true);
+  if(mode!=='seek'&&(entry.releaseOthers??page.releaseOthers))for(const r of this.running().filter(r=>r.page&&r.page!==page.id&&!this.flashes.has(r.master)))this.releaseCue(r,fade??entry.fade,true);
   this.startCue(cue,{fade:fade??entry.fade});if(entry.mark&&this.transition)this.transition.mark=true;this.playback.page=page.id;this.playback.entry=entry.id;this.stack={page:page.id,entry:entry.id,index};
-  this.fireSends(page,entry,index,cue,fade??entry.fade);this.live.schedule(()=>this.liveSnapshot());
+  if(mode!=='seek'&&(mode!=='clock'||!this.mediaSync.sent.has(entry.id)))this.fireSends(page,entry,index,cue,fade??entry.fade);this.live.schedule(()=>this.liveSnapshot());
  }
  // Every GO (UI, MCP, OSC, auto-follow) tells announce targets and runs the entry's sends. Never blocks: the server's sendHook is async.
  // Preset sends go before the look; a target gets one look per GO (explicit look send, or its look mode cue/change).
@@ -606,7 +613,10 @@ export class Engine{
   // Time the entry's own running cue: a master cue may be on top of it.
   const run=this.running().find(l=>l.page===page.id&&l.entry===entry.id);if(!run||run.paused)return;
   const late=this.sourceTime(run,true)-(entry.wait??run.cue.duration);if(late<0)return;
-  this.goEntry(page,i+1);this.log(`Auto-follow · ${page.name} → ${page.cues[i+1].label??page.cues[i+1].cue}`);
+  const s=this.mediaSync,synced=s&&!s.blocked&&s.state>=0&&s.run===run;
+  this.goEntry(page,i+1,undefined,synced?'clock':'follow');
+  if(synced){s.sent.add(this.playback.entry);trackRun(this,s)}
+  this.log(`Auto-follow · ${page.name} → ${page.cues[i+1].label??page.cues[i+1].cue}`);
   // The next entry starts when the wait ran out, not on the tick that noticed, so a chain of auto entries stays on the
   // show clock (beat-locked to a song) instead of each adding up to a frame of lag. Longer stalls are not caught up.
   if(late<.5){this.playback.started-=late/(this.playback.rate??1);if(this.transition)this.transition.start-=late/(run.rate??1)}
@@ -628,7 +638,7 @@ export class Engine{
  }
  // Agents count as connected while their MCP server keeps saying hello (every 10 s).
  connectedAgents(){const now=this.clock();for(const [k,a] of this.agents)if(now-a.lastSeen>30)this.agents.delete(k);return [...this.agents.values()].map(a=>({client:a.client,version:a.version,connectedFor:Math.round(now-a.connectedAt)}))}
- runtime(){const cloud=this.cloud.live(),firebase=this.firebase.live();return {agents:this.connectedAgents(),takeover:this.takeover.live(),...this.plugins.runtime(),assistant:this.assistant.live(),showFile:this.showFileStatus(),...(cloud?{cloud}:{}),...(firebase?{firebase}:{}),selection:copy(this.selection),...(this.dmxTest.size?{dmxTest:Object.fromEntries(this.dmxTest)}:{}),...(this.fogFlash?{fogFlash:{ids:[...this.fogFlash.ids],seconds:this.fogFlash.seconds}}:{}),lampCommands:Object.fromEntries([...this.lampCommands].map(([id,p])=>[id,p.held?{action:p.action,held:true}:{action:p.action,remaining:Math.max(0,p.until-this.clock())}])),revision:this.revision,running:this.runningStatus(),highlight:this.highlight,find:this.findStatus(),parked:(this.show.parked??[]).map(p=>p.id),kills:this.killStatus(),tempo:this.tempoStatus(),programmerUndo:{available:this.undo.filter(u=>u.blind===this.blind).length},showUndo:this.undoShow?.revision===this.revision?{label:this.undoShow.label}:null,effectErrors:effectErrors(),engineError:this.engineError&&Date.now()-Date.parse(this.engineError.at)<30000?this.engineError:null,locked:this.locked,resume:this.resumeStatus(),health:this.health(),...(this.desk?{desk:this.desk}:{}),...(this.mods?.live()??{}),scene:this.scene?{id:this.scene.id,name:this.scene.name}:null,masters:this.mastersStatus(),playback:this.playback?{id:this.playback.cue.id,name:this.playback.cue.name,duration:this.playback.cue.duration,loop:this.playback.cue.loop,hold:!!this.playback.cue.hold,paused:this.playback.paused,elapsed:Math.min(this.elapsed()% (this.playback.cue.loop?this.playback.cue.duration:Infinity),this.playback.cue.duration)}:null,stack:this.stackStatus(),net:{in:this.net.count.in,out:this.net.count.out,rejected:this.net.count.rejected,listening:!!this.net.listener.listening,last:this.net.in[0]?.address??null},preview:this.previewStatus(),fx:this.fx.map(x=>this.fxSummary(x)),fxPreview:this.fxSummary(this.fxPreview),blind:{enabled:this.blind,fixtures:Object.keys(this.blindOverrides),overrides:this.blindOverrides,release:this.blindRelease?{fixtures:Object.keys(this.blindRelease.frames),progress:Math.min(1,(this.clock()-this.blindRelease.start)/Math.max(.001,this.blindRelease.duration))}:null},previewFrames:this.previewFrames,transition:this.transition?{from:this.transition.from.cue?.id??null,duration:this.transition.duration,progress:Math.min(1,(this.clock()-this.transition.start)/Math.max(.001,this.transition.duration))}:null,release:this.release?{fixtures:Object.keys(this.release.frames),progress:Math.min(1,(this.clock()-this.release.start)/Math.max(.001,this.release.duration))}:null,master:this.master,blackout:this.blackout,overrides:this.overrides,frames:this.frames,output:this.output.status(),tickCount:this.tickCount,at:this.tickAt??null,...(this.wallSource?{wall:this.wallSource}:{}),slowFrames:this.dropped,logs:this.logs.slice(-15)}}
+ runtime(){const cloud=this.cloud.live(),firebase=this.firebase.live();return {agents:this.connectedAgents(),takeover:this.takeover.live(),...this.plugins.runtime(),assistant:this.assistant.live(),showFile:this.showFileStatus(),...(cloud?{cloud}:{}),...(firebase?{firebase}:{}),selection:copy(this.selection),...(this.dmxTest.size?{dmxTest:Object.fromEntries(this.dmxTest)}:{}),...(this.fogFlash?{fogFlash:{ids:[...this.fogFlash.ids],seconds:this.fogFlash.seconds}}:{}),lampCommands:Object.fromEntries([...this.lampCommands].map(([id,p])=>[id,p.held?{action:p.action,held:true}:{action:p.action,remaining:Math.max(0,p.until-this.clock())}])),revision:this.revision,running:this.runningStatus(),highlight:this.highlight,find:this.findStatus(),parked:(this.show.parked??[]).map(p=>p.id),kills:this.killStatus(),tempo:this.tempoStatus(),programmerUndo:{available:this.undo.filter(u=>u.blind===this.blind).length},showUndo:this.undoShow?.revision===this.revision?{label:this.undoShow.label}:null,effectErrors:effectErrors(),engineError:this.engineError&&Date.now()-Date.parse(this.engineError.at)<30000?this.engineError:null,locked:this.locked,resume:this.resumeStatus(),health:this.health(),...(this.desk?{desk:this.desk}:{}),...(this.mods?.live()??{}),scene:this.scene?{id:this.scene.id,name:this.scene.name}:null,masters:this.mastersStatus(),playback:this.playback?{id:this.playback.cue.id,name:this.playback.cue.name,duration:this.playback.cue.duration,loop:this.playback.cue.loop,hold:!!this.playback.cue.hold,paused:this.playback.paused,elapsed:Math.min(this.elapsed()% (this.playback.cue.loop?this.playback.cue.duration:Infinity),this.playback.cue.duration)}:null,stack:this.stackStatus(),timecode:syncStatus(this),net:{in:this.net.count.in,out:this.net.count.out,rejected:this.net.count.rejected,listening:!!this.net.listener.listening,last:this.net.in[0]?.address??null},preview:this.previewStatus(),fx:this.fx.map(x=>this.fxSummary(x)),fxPreview:this.fxSummary(this.fxPreview),blind:{enabled:this.blind,fixtures:Object.keys(this.blindOverrides),overrides:this.blindOverrides,release:this.blindRelease?{fixtures:Object.keys(this.blindRelease.frames),progress:Math.min(1,(this.clock()-this.blindRelease.start)/Math.max(.001,this.blindRelease.duration))}:null},previewFrames:this.previewFrames,transition:this.transition?{from:this.transition.from.cue?.id??null,duration:this.transition.duration,progress:Math.min(1,(this.transition.frozen??(this.clock()-this.transition.start))/Math.max(.001,this.transition.duration))}:null,release:this.release?{fixtures:Object.keys(this.release.frames),progress:Math.min(1,(this.clock()-this.release.start)/Math.max(.001,this.release.duration))}:null,master:this.master,blackout:this.blackout,overrides:this.overrides,frames:this.frames,output:this.output.status(),tickCount:this.tickCount,at:this.tickAt??null,...(this.wallSource?{wall:this.wallSource}:{}),slowFrames:this.dropped,logs:this.logs.slice(-15)}}
  // Strobe flashes are drawn by the 30 Hz tick: a flash or a gap shorter than two frames lands unevenly and looks blurred
  // (2026-11-01). Keep at most 5 Hz at 50% duty. Faster settings are flagged in the pre-show check and runtime.health,
  // never changed; rate includes the live tempo and the cue's own speed.
@@ -916,6 +926,7 @@ export class Engine{
   if(name.startsWith('cloud.')){const r=await this.cloud.command(name,args);return {ok:true,...r,...(name==='cloud.status'||lean?{}:{runtime:this.runtime()})}}
   if(name.startsWith('plugin.'))return this.pluginCommand(name,args,lean);
   if(name.startsWith('firebase.')){const r=await this.firebase.command(name,args);return {ok:true,...r,...(['firebase.status','firebase.versions'].includes(name)||lean?{}:{runtime:this.runtime()})}}
+  if(name==='help.open'){const u=helpUrl(args.url);(this.openHook??openBrowser)(u);return {opened:u}}
   if(name==='show.versions')return {versions:this.versions.list()};if(name==='masters.status')return this.mastersReport();if(name==='show.files')return {folder:this.files.folder,current:this.showFileStatus(),files:this.files.list(args.query)};if(name==='show.check')return this.showCheck(args);if(name==='modules.status')return this.modulesStatus();if(name==='sound.inputs')return {inputs:this.show.audioInputs??[]};
   if(['sound.status','midi.status'].includes(name)){const m=this.mods?.[name.split('.')[0]];if(!m)throw Error(this.moduleOff(name.split('.')[0]));return m.status()}
   if(name==='agent.hello'){const known=this.agents.get(args.session);this.agents.set(args.session,{session:args.session,client:args.client,version:args.version??'',connectedAt:known?.connectedAt??this.clock(),lastSeen:this.clock()});if(!known)this.log(`Agent connected · ${args.client}${args.version?' '+args.version:''}`);return {ok:true}}
@@ -958,14 +969,14 @@ export class Engine{
    case 'cue.play':{
     if(args.requestId&&this.requests.has(args.requestId))return {ok:true,duplicate:true,runtime:this.runtime()};
     const cue=this.show.cues.find(c=>c.id===args.id);if(!cue)throw Error('Unknown cue');
-    this.overrides={};this.fx=[];this.release=null;this.stack=null;this.startCue(cue,{fade:args.fade??0});
+    this.overrides={};this.fx=[];this.release=null;this.stack=null;if(this.mediaSync)this.mediaSync.blocked=true;this.startCue(cue,{fade:args.fade??0});
     if(args.requestId){this.requests.set(args.requestId,this.clock());if(this.requests.size>1000)this.requests.delete(this.requests.keys().next().value)}break;}
-   case 'cue.pause':{const r=args.id===undefined?this.playback:this.runningCue(args.id);if(r&&r.paused!==args.paused){this.rebase(r);r.paused=args.paused;this.log(`${args.paused?'Paused':'Resumed'} · ${r.cue.name}`)}break}
+   case 'cue.pause':{const r=args.id===undefined?this.playback:this.runningCue(args.id);if(r&&this.mediaSync?.run===r)this.mediaSync.blocked=true;if(r&&r.paused!==args.paused){this.rebase(r);r.paused=args.paused;this.log(`${args.paused?'Paused':'Resumed'} · ${r.cue.name}`)}break}
    // A cue's own releaseFade (seconds) is how long Stop takes to settle it back, e.g. a movement cue gliding home.
    case 'cue.release':{const r=this.runningCue(args.id);this.releaseCue(r,args.fade??r?.cue.releaseFade??1.5);break}
    case 'highlight.set':this.highlight=args.enabled;if(!args.enabled)this.find=null;this.log(`Highlight ${args.enabled?'on':'off'}`);break;
-   case 'cue.seek':if(this.playback){this.playback.offset=Math.min(args.seconds,this.playback.cue.duration);this.playback.started=this.clock()}break;
-   case 'cue.stop':{const lit=copy(this.programmed??this.raw??this.frames);this.playback=null;this.layers=[];this.overrides={};this.fx=[];this.transition=null;this.release=null;this.stack=null;this.flashes.clear();this.bumps.clear();
+   case 'cue.seek':if(this.playback){if(this.mediaSync)this.mediaSync.blocked=true;this.playback.offset=Math.min(args.seconds,this.playback.cue.duration);this.playback.started=this.clock()}break;
+   case 'cue.stop':{if(this.mediaSync)this.mediaSync.blocked=true;const lit=copy(this.programmed??this.raw??this.frames);this.playback=null;this.layers=[];this.overrides={};this.fx=[];this.transition=null;this.release=null;this.stack=null;this.flashes.clear();this.bumps.clear();
     if(this.scene)this.toFloor(args.fade??1.5,lit);else this.fading={start:this.clock(),duration:args.fade??1.5,frames:copy(this.frames)};break}
    case 'scene.capture':{const old=this.show.scenes.find(x=>x.id===args.id),color=args.color??old?.color,look=this.snapshotLook();this.update(s=>this.upsert(s.scenes,{id:args.id,name:args.name,...(color?{color}:{}),look}));created={scene:args.id};break}
    case 'scene.save':this.update(s=>this.upsert(s.scenes,args.scene));break;
@@ -1145,6 +1156,10 @@ export class Engine{
    case 'page.mark':{const page=this.show.pages.find(p=>p.id===args.id);if(!page)throw Error('Unknown page');const want=args.entries&&new Set(args.entries);if(want)for(const e of want)if(!page.cues.some(x=>x.id===e))throw Error('Unknown cue list entry '+e);
     this.update(s=>{for(const e of s.pages.find(p=>p.id===args.id).cues)if(!want||want.has(e.id)){if(args.mark)e.mark=true;else delete e.mark}});created={marked:page.cues.filter(e=>(!want||want.has(e.id))).length,mark:args.mark};break;}
    case 'page.delete':this.update(s=>{s.pages=s.pages.filter(p=>p.id!==args.id)});if(this.stack?.page===args.id)this.stack=null;break;
+   case 'page.timecode':{
+    const result=mediaClock(this,args);
+    if(['start','seek','sync','released','detached'].includes(result))this.safeTick();
+    return {ok:true,result,timecode:syncStatus(this),...(lean?{}:{runtime:this.runtime()})};}
    case 'page.go':{
     if(args.requestId&&this.requests.has(args.requestId))return {ok:true,duplicate:true,runtime:this.runtime()};
     const page=this.show.pages.find(p=>p.id===args.id);if(!page)throw Error('Unknown page');if(!page.cues.length)throw Error('This page has no cues yet');

@@ -53,7 +53,7 @@ connected devices (name, USB vendor/product), speed, invertY, whether the stick 
   and only after it **picks up** their level (the first selected fixture's programmer value, else what is on stage):
   until the dial passes that level, nothing changes, so the lights never jump. A new selection must be picked up
   again. Taking over ends Highlight (`highlight.set {enabled:false}`), which holds the selection at full on top of the
-  programmer and would hide the level (found live on 2026-11-20). Limits (face lights 12%), master and blackout still apply. One `fixture.set` is in flight at a time; only the
+  programmer and would hide the level (found live on 2026-11-20). Group limits, master and blackout still apply. One `fixture.set` is in flight at a time; only the
   newest value waits. `modules.set {joystick:{dial:'none'}}` turns it off; `modules.status` → `joystick.dial`
   {action, level, pickedUp, moves}.
 - **Top hat = zoom and focus.** The hat is four on/off switches (gilrs `DPadUp/Down/Left/Right`, measured 2026-11-20),

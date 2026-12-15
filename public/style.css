@@ -408,6 +408,7 @@ body.grid-view .pill-drawer,body.grid-view .group-pills,body.grid-view #ledButto
 .group-tile{display:flex;flex-direction:column;gap:8px;text-align:left;padding:16px;min-height:140px;border-radius:var(--r-lg);background:var(--card);border:2px solid var(--line)}
 .group-tile:hover{background:var(--card2)}
 .group-tile.active{border-color:var(--accent);background:#173039}
+.group-tile.picked{border-color:var(--accent);background:#152a31}
 .tile-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .tile-head strong{font-size:20px;font-weight:600;letter-spacing:-.2px}
 .tile-head span{font-weight:600;color:var(--muted)}

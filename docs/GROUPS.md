@@ -27,3 +27,8 @@ Added 2026-10-30. A **parent group** holds other groups instead of fixtures, to 
 - `lights_group_edit {id, children}` replaces a parent's children. `children: []` makes it a plain group again, keeping its current fixtures.
 - Deleting a child removes it from its parents.
 - Read groups with their `children` from the show.
+
+## Picking one fixture in a group (2026-12-14)
+Every group tile with more than one fixture has an **n fixtures ›** button. It opens the group into one tile per fixture: click a tile to select that fixture alone, Shift-click to add or remove it. Shift-click works the same on group tiles (a parent's subgroups included): it adds the group, or takes it out when all of it is selected, and every tile whose fixtures are all selected is outlined. The group's own tile stays first ("All …") to select the whole group again. This uses `selection.set` (`lights_selection_set {ids}`), so agents select a single fixture the same way; nothing is saved in the show.
+
+**By number:** type a fixture number on the keyboard (e.g. `3104`), then **Shift+Enter** selects it. Plain Enter still goes to that cue number on the page; the number box shows both while you type.
