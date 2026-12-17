@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>StageLight · Simple show view (mockup)</title>
+<style>
+@font-face{font-family:Barlow;src:url('../../public/assets/barlow-latin-400-normal.woff2')}
+@font-face{font-family:Barlow;src:url('../../public/assets/barlow-latin-600-normal.woff2');font-weight:600}
+:root{--bg:#0f1722;--rail:#131d2a;--card:#1c2938;--card2:#233244;--raise:#2b3c50;--line:#2a3a4d;--line2:#3a4d63;--text:#eef3f8;--muted:#8fa3b8;--faint:#5f7387;--accent:#7fd3dc;--warm:#f2c27c;--go:#4fd18b;--go-ink:#05301a;--live:#ff5b5b;--danger:#ef8b8f;--pill:999px}
+*{box-sizing:border-box}
+body{margin:0;background:#070b11;color:var(--text);font:15px/1.35 Barlow,-apple-system,sans-serif}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;border-radius:10px}
+.page-title{max-width:1880px;margin:22px auto 10px;padding:0 10px;display:flex;align-items:baseline;gap:14px}
+.page-title h1{font-size:20px;margin:0}
+.page-title span{color:var(--muted);font-size:13px}
+
+/* ---------- Desk frame ---------- */
+.desk{max-width:1880px;height:1060px;margin:0 auto;background:var(--bg);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:grid;grid-template-rows:64px minmax(0,1fr) auto 84px;position:relative}
+
+/* Top bar */
+.topbar{display:flex;align-items:center;gap:16px;padding:0 18px;background:var(--rail);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;font-weight:600;font-size:19px}
+.brand b{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,#f2c27c,#ff7a59)}
+.show-name{color:var(--muted);font-weight:600;font-size:13px;padding:5px 11px;border:1px solid var(--line);border-radius:var(--pill)}
+.view-switch{display:flex;background:#0b121b;border:1px solid var(--line);border-radius:var(--pill);padding:4px;gap:2px}
+.view-switch button{padding:6px 14px;border-radius:var(--pill);font-weight:600;font-size:13px;color:var(--muted)}
+.view-switch button.on{background:var(--text);color:#0b121b}
+.top-actions{margin-left:auto;display:flex;gap:10px;align-items:center}
+.chip{display:flex;align-items:center;gap:7px;padding:8px 14px;border-radius:var(--pill);border:1px solid var(--line2);font-weight:600;font-size:13px;white-space:nowrap}
+.chip.kill{border-color:#7a2e35;background:#3a1a20;color:#ffb3b8}
+.status{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);font-weight:600}
+.status i{width:8px;height:8px;border-radius:50%;background:var(--go);box-shadow:0 0 8px var(--go)}
+.output{background:var(--warm);color:#2a1a00;border-color:var(--warm)}
+.output i{width:9px;height:9px;border-radius:50%;background:#2a1a00}
+.menu{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--card);border:1px solid var(--line)}
+
+/* Workspace */
+.work{display:grid;grid-template-columns:250px 640px minmax(0,1fr);min-height:0}
+.rail{background:var(--rail);border-right:1px solid var(--line);padding:14px 10px;overflow:hidden}
+.rail h3{margin:2px 8px 10px;font-size:11px;letter-spacing:1.2px;color:var(--muted)}
+.pg{display:flex;gap:10px;align-items:center;padding:9px 10px;border-radius:10px;font-weight:600;font-size:14px;color:#c9d6e3}
+.pg i{width:4px;height:26px;border-radius:2px;flex-shrink:0}
+.pg small{display:block;color:var(--faint);font-weight:400;font-size:12px}
+.pg.cur{background:var(--card2);color:var(--text)}
+.pg.cur::after{content:'LIVE';margin-left:auto;font-size:10px;letter-spacing:1px;color:var(--go)}
+
+/* Cue column */
+.cues{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;padding:16px 18px;gap:14px}
+.health{display:flex;gap:10px;align-items:center;padding:9px 12px;border-radius:10px;background:#3a2a10;border:1px solid #7a5a20;color:#ffd998;font-size:13px}
+.health b{color:#ffe7bd}
+.hero{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.slot{border-radius:16px;padding:14px 16px;background:var(--card);border:1px solid var(--line2);min-height:128px;display:flex;flex-direction:column;gap:6px}
+.slot label{font-size:11px;letter-spacing:1.4px;font-weight:600}
+.slot.live{border-color:#2f7a52;background:linear-gradient(180deg,#123222,#18283a)}
+.slot.live label{color:var(--go)}
+.slot.next{border-color:#7a6430;background:linear-gradient(180deg,#2b2412,#18283a)}
+.slot.next label{color:var(--warm)}
+.slot .name{font-size:22px;font-weight:600;line-height:1.15}
+.slot .meta{color:var(--muted);font-size:13px;margin-top:auto;display:flex;gap:10px;align-items:center}
+.bar{height:6px;border-radius:3px;background:#0b121b;overflow:hidden}
+.bar i{display:block;height:100%;width:72%;background:var(--go)}
+.follow{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;border-radius:var(--pill);font-size:12px;font-weight:600;letter-spacing:.3px}
+.follow.auto{background:#13424a;color:#9fe9f0;border:1px solid #2d7f8a}
+.follow.manual{background:#2a3442;color:#c9d6e3;border:1px solid var(--line2)}
+.follow.big{font-size:14px;padding:6px 12px}
+.ring{width:22px;height:22px;border-radius:50%;background:conic-gradient(#9fe9f0 0 72%,#0b2a30 72% 100%);display:inline-block}
+
+.listhead{display:flex;align-items:center;justify-content:space-between}
+.listhead h2{margin:0;font-size:19px}
+.listhead span{color:var(--muted);font-size:13px}
+.list{display:flex;flex-direction:column;gap:6px;overflow:hidden;position:relative}
+.row{display:grid;grid-template-columns:38px 1fr auto;gap:12px;align-items:center;padding:11px 14px;border-radius:12px;background:var(--card);border:1px solid var(--line);position:relative}
+.row .n{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:#0b121b;color:var(--muted);font-weight:600;font-size:13px}
+.row .t{font-weight:600;font-size:16px}
+.row .sub{display:flex;gap:8px;margin-top:4px;color:var(--muted);font-size:12px;align-items:center}
+.row .tag{padding:1px 7px;border-radius:6px;background:#0b121b}
+.row.done{opacity:.45}
+.row.live{border-color:var(--go);background:#132a20;box-shadow:0 0 0 1px #2f7a52 inset}
+.row.live .n{background:var(--go);color:var(--go-ink)}
+.row.next{border-color:var(--warm)}
+.row.next .n{background:var(--warm);color:#2a1a00}
+.row .end{display:flex;gap:8px;align-items:center}
+.row .play{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line2);color:var(--muted)}
+/* auto-follow link between rows */
+.link{position:absolute;left:28px;bottom:-10px;width:2px;height:14px;background:#2d7f8a;z-index:2}
+.link::after{content:'';position:absolute;left:-3px;bottom:-1px;border:4px solid transparent;border-top-color:#2d7f8a;border-bottom:0}
+
+/* Quick cues */
+.quick{padding:16px 20px;display:flex;flex-direction:column;gap:14px;min-height:0}
+.qhead{display:flex;align-items:center;gap:12px}
+.qhead h2{margin:0;font-size:19px}
+.qhead .hint{color:var(--muted);font-size:13px}
+.qhead .right{margin-left:auto;display:flex;gap:8px}
+.ghost{padding:7px 12px;border:1px solid var(--line2);border-radius:var(--pill);font-size:13px;font-weight:600;color:#c9d6e3}
+.grid{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:10px}
+.q{--c:#888;aspect-ratio:1.05;border-radius:14px;padding:10px 11px;display:flex;flex-direction:column;text-align:left;background:color-mix(in srgb,var(--c) 12%,var(--card));border:1px solid color-mix(in srgb,var(--c) 45%,var(--line));position:relative;overflow:hidden;transition:background .15s,box-shadow .15s}
+.q::before{content:'';position:absolute;left:0;top:0;right:0;height:4px;background:var(--c)}
+.q .qn{font-weight:600;font-size:15px;line-height:1.15;margin-top:4px}
+.q .qf{margin-top:auto;display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted);font-weight:600;letter-spacing:.4px}
+.q .st{padding:2px 7px;border-radius:6px;background:#0b121b;color:var(--faint)}
+.q.on{background:color-mix(in srgb,var(--c) 78%,#000);border-color:var(--c);box-shadow:0 0 22px color-mix(in srgb,var(--c) 55%,transparent);color:#fff}
+.q.on .qf{color:#ffffffcc}
+.q.on .st{background:#ffffffe6;color:#000}
+.q.flash .st::before{content:'⚡ '}
+.q.empty{background:transparent;border:1px dashed var(--line);display:grid;place-items:center;color:var(--faint);font-size:22px}
+.q.empty::before{display:none}
+.rowlabel{grid-column:1/-1;color:var(--faint);font-size:11px;letter-spacing:1.2px;margin-top:2px}
+
+.apc{margin-top:auto;display:flex;gap:18px;align-items:center;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:#0c131c}
+.apc .pads{display:grid;grid-template-columns:repeat(8,16px);gap:4px}
+.apc .pads i{width:16px;height:11px;border-radius:2px;background:#1a222c}
+.apc p{margin:0;color:var(--muted);font-size:13px;max-width:520px}
+.apc p b{color:var(--text)}
+
+/* Masters drawer */
+.masters{border-top:1px solid var(--line);background:#111a26}
+.mbar{display:flex;align-items:center;gap:12px;padding:8px 18px;font-weight:600;font-size:13px;color:#c9d6e3}
+.mbar .chev{transition:transform .2s;display:inline-block}
+.masters.open .chev{transform:rotate(90deg)}
+.mbar .peek{color:var(--faint);font-weight:400}
+.mstrip{display:none;gap:10px;padding:4px 18px 12px}
+.masters.open .mstrip{display:flex}
+.masters.open .peek{display:none}
+.m{width:180px;border-radius:12px;background:var(--card);border:1px solid var(--line);padding:9px 11px;display:grid;grid-template-columns:1fr 12px;gap:8px}
+.m b{font-size:18px}
+.m span{display:block;font-size:12px;font-weight:600}
+.m .f{width:6px;border-radius:3px;background:#0b121b;position:relative}
+.m .f i{position:absolute;left:-4px;right:-4px;height:8px;border-radius:3px;background:#dfe7ef}
+
+/* GO bar */
+.gobar{display:flex;align-items:center;gap:14px;padding:0 18px;background:var(--rail);border-top:1px solid var(--line)}
+.gobar .back,.gobar .stop{width:46px;height:46px;border-radius:12px;background:var(--card);border:1px solid var(--line);display:grid;place-items:center;font-size:16px}
+.go{height:62px;padding:0 44px;border-radius:16px;background:var(--go);color:var(--go-ink);font-weight:600;font-size:24px;letter-spacing:1px}
+.ln{min-width:0}
+.ln small{display:block;color:var(--muted);font-size:11px;letter-spacing:1.2px;font-weight:600}
+.ln div{font-weight:600;font-size:18px;white-space:nowrap}
+.ln.next div{color:var(--warm)}
+.gobtn{padding:12px 18px;border-radius:12px;border:1px solid var(--line2);font-weight:600}
+.gm{display:flex;align-items:center;gap:10px;margin-left:auto}
+.gm .slider{width:170px;height:6px;border-radius:3px;background:var(--accent);position:relative}
+.gm .slider i{position:absolute;right:-6px;top:-6px;width:18px;height:18px;border-radius:50%;background:#fff}
+.bo{padding:13px 22px;border-radius:14px;border:1px solid var(--line2);font-weight:600}
+
+/* Annotation markers */
+.mk{position:absolute;z-index:20;width:22px;height:22px;border-radius:50%;background:#e04cff;color:#fff;font-size:12px;font-weight:600;display:grid;place-items:center;box-shadow:0 0 0 3px #e04cff44;pointer-events:none}
+body.nomk .mk{display:none}
+
+/* Notes */
+.notes{max-width:1880px;margin:18px auto 60px;padding:0 10px;display:grid;grid-template-columns:1.3fr 1fr;gap:28px;color:#c9d6e3;font-size:14px}
+.notes h2{font-size:16px;margin:0 0 10px;color:var(--text)}
+.notes ol{margin:0;padding-left:22px}
+.notes li{margin-bottom:7px}
+.notes li b{color:var(--text)}
+.notes .gone{color:var(--muted)}
+.notes .q2 li{color:#ffd998}
+</style>
+</head>
+<body>
+<div class="page-title">
+  <h1>Simple show view — mockup</h1>
+  <span>Show tab → <b>Simple</b>. For pre-programmed shows like Salvation: cue list first, quick cues in the middle, nothing for programming. Click quick cues and the Masters bar to try them.</span>
+  <button class="ghost" style="margin-left:auto" onclick="document.body.classList.toggle('nomk')">Toggle markers</button>
+</div>
+
+<div class="desk" id="desk">
+  <!-- TOP BAR -->
+  <header class="topbar">
+    <div class="brand"><b></b>StageLight</div>
+    <div class="show-name">Salvation</div>
+    <div class="view-switch"><button>Full</button><button class="on">Simple</button></div>
+    <div class="top-actions">
+      <div class="chip kill">✕ 1 killed · 2 parked</div>
+      <div class="chip">✋ Manual takeover</div>
+      <div class="chip">🔓 Unlocked</div>
+      <div class="chip">✦ Assistant</div>
+      <div class="status"><i></i>Engine ready</div>
+      <div class="chip output"><i></i>LIVE · NOT SENDING</div>
+      <div class="menu">☰</div>
+    </div>
+  </header>
+  <span class="mk" style="left:300px;top:8px">1</span>
+  <span class="mk" style="right:700px;top:8px">2</span>
+
+  <!-- WORKSPACE -->
+  <div class="work">
+    <!-- Pages -->
+    <nav class="rail">
+      <h3>PAGES</h3>
+      <div class="pg"><i style="background:#7fd3dc"></i><div>Prologue A · The Promise<small>28 cues</small></div></div>
+      <div class="pg"><i style="background:#f2c27c"></i><div>Scene 1A · Joseph Is Back!<small>10 cues</small></div></div>
+      <div class="pg"><i style="background:#f2c27c"></i><div>Scene 1B · Welcome to Bethlehem<small>13 cues</small></div></div>
+      <div class="pg"><i style="background:#ff9a4c"></i><div>Scene 2 · The New Carpenter<small>3 cues</small></div></div>
+      <div class="pg"><i style="background:#7fa8ff"></i><div>Scene 3 · Talk of the Town<small>2 cues</small></div></div>
+      <div class="pg"><i style="background:#f2c27c"></i><div>Scene 4 · Mary Meets Joseph<small>2 cues</small></div></div>
+      <div class="pg"><i style="background:#ff7aa8"></i><div>Scene 5 · Joseph Finds Love<small>17 cues</small></div></div>
+      <div class="pg"><i style="background:#f2c27c"></i><div>Scene 6 · The Betrothal<small>17 cues</small></div></div>
+      <div class="pg"><i style="background:#b08cff"></i><div>Scene 7 · The Big News<small>9 cues</small></div></div>
+      <div class="pg"><i style="background:#5b6cff"></i><div>Scene 8 · What Is Right?<small>2 cues</small></div></div>
+      <div class="pg"><i style="background:#7fd3dc"></i><div>Scene 9 · The Angel<small>6 cues</small></div></div>
+      <div class="pg"><i style="background:#4fd18b"></i><div>Scene 10 · Census<small>4 cues</small></div></div>
+      <div class="pg cur"><i style="background:#f2c27c"></i><div>Scene 11 · Joseph's Dream<small>12 cues</small></div></div>
+      <div class="pg"><i style="background:#ff5b5b"></i><div>Scene 12 · No Room<small>8 cues</small></div></div>
+    </nav>
+
+    <!-- Cue list -->
+    <section class="cues" style="position:relative">
+      <div class="health">⚠ <span><b>Output is armed, but packets are not getting out.</b> Reopening the socket · 421 failed sends.</span></div>
+      <span class="mk" style="left:6px;top:22px">3</span>
+
+      <div class="hero">
+        <div class="slot live">
+          <label>● LIVE</label>
+          <div class="name">Flute fog pulses, R3 flowers</div>
+          <div class="bar"><i></i></div>
+          <div class="meta">0:41 / 0:57 · Fade cut</div>
+        </div>
+        <div class="slot next">
+          <label>NEXT</label>
+          <div class="name">Dream · low lights come up</div>
+          <div><span class="follow auto big"><span class="ring"></span>AUTO · fires in 0:16</span></div>
+          <div class="meta">Fade 8 s · then <span class="follow auto">AUTO 8 s</span> to cue 5</div>
+        </div>
+      </div>
+      <span class="mk" style="left:310px;top:70px">4</span>
+
+      <div class="listhead"><h2>Scene 11 · Joseph's Dream</h2><span>12 cues · 3 auto-follow</span></div>
+      <div class="list">
+        <div class="row done"><div class="n">1</div><div><div class="t">Heads in position, dark</div><div class="sub"><span class="tag">2 s</span></div></div><div class="end"><span class="follow auto">AUTO 0 s</span></div><span class="link"></span></div>
+        <div class="row done"><div class="n">2</div><div><div class="t">Low fog</div><div class="sub"><span class="tag">Cut</span></div></div><div class="end"><span class="follow manual">MANUAL</span></div></div>
+        <div class="row live"><div class="n">3</div><div><div class="t">Flute fog pulses, R3 flowers</div><div class="sub"><span class="tag">Cut</span>playing 0:41 / 0:57</div></div><div class="end"><span class="follow auto"><span class="ring" style="width:14px;height:14px"></span>AUTO in 0:16</span><div class="play">❚❚</div><div class="play">■</div></div><span class="link"></span></div>
+        <div class="row next"><div class="n">4</div><div><div class="t">Dream · low lights come up</div><div class="sub"><span class="tag">8 s</span></div></div><div class="end"><span class="follow auto">AUTO 8 s</span><div class="play">▶</div></div><span class="link"></span></div>
+        <div class="row"><div class="n">5</div><div><div class="t">Dream · heads come up</div><div class="sub"><span class="tag">4 s</span><span class="tag">Mark</span></div></div><div class="end"><span class="follow manual">MANUAL</span><div class="play">▶</div></div></div>
+        <div class="row"><div class="n">6</div><div><div class="t">Face light 16</div><div class="sub"><span class="tag">3 s</span></div></div><div class="end"><span class="follow manual">MANUAL</span><div class="play">▶</div></div></div>
+        <div class="row"><div class="n">7</div><div><div class="t">Gabriel</div><div class="sub"><span class="tag">3 s</span></div></div><div class="end"><span class="follow manual">MANUAL</span><div class="play">▶</div></div></div>
+        <div class="row"><div class="n">8</div><div><div class="t">Gabriel out</div><div class="sub"><span class="tag">3 s</span></div></div><div class="end"><span class="follow manual">MANUAL</span><div class="play">▶</div></div></div>
+        <div class="row"><div class="n">9</div><div><div class="t">Joseph wakes</div><div class="sub"><span class="tag">5 s</span></div></div><div class="end"><span class="follow manual">MANUAL</span><div class="play">▶</div></div></div>
+      </div>
+      <span class="mk" style="left:2px;top:300px">5</span>
+    </section>
+
+    <!-- Quick cues -->
+    <section class="quick" style="position:relative">
+      <div class="qhead">
+        <h2>Quick cues</h2>
+        <span class="hint">Tap to switch on, tap again to switch off · ⚡ = only while held</span>
+        <div class="right"><button class="ghost">Edit quick cues</button></div>
+      </div>
+      <div class="grid" id="grid"></div>
+      <div class="apc">
+        <div class="pads" id="pads"></div>
+        <p><b>APC40 mirrors this grid.</b> Each tile sits on the pad in the same place, in the same colour: dim when off, full when on. Colours are spread out automatically until you pick your own.</p>
+      </div>
+      <span class="mk" style="left:2px;top:4px">6</span>
+      <span class="mk" style="left:6px;bottom:52px">7</span>
+    </section>
+  </div>
+
+  <!-- MASTERS DRAWER -->
+  <div class="masters" id="masters">
+    <div class="mbar" onclick="document.getElementById('masters').classList.toggle('open')" style="cursor:pointer">
+      <span class="chev">▸</span> Masters <span style="color:var(--muted);font-weight:400">20</span>
+      <span class="peek">· House lights 0% · Tom 4 GRID · Energy chase · Grid flash chase …</span>
+    </div>
+    <div class="mstrip">
+      <div class="m"><div><b>A</b><span>House lights</span></div><div class="f"><i style="bottom:0"></i></div></div>
+      <div class="m"><div><b>S</b><span>Stage wash</span></div><div class="f"><i style="bottom:60%"></i></div></div>
+      <div class="m"><div><b>J</b><span>Tom 4 GRID</span></div><div class="f"><i style="bottom:90%"></i></div></div>
+      <div class="m"><div><b>K</b><span>Energy chase</span></div><div class="f"><i style="bottom:90%"></i></div></div>
+      <div class="m"><div><b>L</b><span>Grid flash chase</span></div><div class="f"><i style="bottom:90%"></i></div></div>
+      <div class="m"><div><b>Z</b><span>Goliath step</span></div><div class="f"><i style="bottom:90%"></i></div></div>
+    </div>
+  </div>
+  <span class="mk" style="left:110px;bottom:92px">8</span>
+
+  <!-- GO BAR -->
+  <footer class="gobar">
+    <button class="back">⏮</button>
+    <button class="go">▶ GO</button>
+    <button class="stop">■</button>
+    <div class="ln" style="width:270px"><small>LIVE · 0:41 / 0:57</small><div>Flute fog pulses, R3…</div></div>
+    <div class="ln next" style="width:290px"><small>NEXT · <span style="color:#9fe9f0">AUTO in 0:16</span></small><div>Dream · low lights…</div></div>
+    <button class="gobtn">↺ Clear</button>
+    <div class="gm"><span>☀</span><div class="slider"><i></i></div><b>100%</b></div>
+    <button class="bo">☾ Blackout</button>
+  </footer>
+  <span class="mk" style="left:700px;bottom:58px">9</span>
+</div>
+
+<div class="notes">
+  <div>
+    <h2>What changes in Simple view</h2>
+    <ol>
+      <li><b>Full / Simple switch</b> in the Show tab replaces Show · Build · Library. Full stays the default; Simple is remembered per computer (browser storage, like panel widths), never in the show.</li>
+      <li><b>Top bar kept:</b> killed/parked, Manual takeover, Lock, Assistant, Engine status, Live/Output. <span class="gone">Removed: Cloud sign-in, Blind, Build/Library tabs.</span></li>
+      <li><b>Health banner</b> stays, as a slim strip over the cue list, so it never covers the stage.</li>
+      <li><b>LIVE and NEXT up top, large.</b> NEXT says plainly whether it fires by itself: <span style="color:#9fe9f0">AUTO · fires in 0:16</span> with a countdown ring, or <b>MANUAL · waits for GO</b>.</li>
+      <li><b>Cue list is the main column.</b> Every row shows AUTO (with its wait) or MANUAL, and a line joins a cue to the one it fires automatically, so you can see a chain at a glance. The running row has Pause / Stop, as now.</li>
+      <li><b>Quick cues</b> fill the middle: big toggle tiles (tap on, tap off, lit while on). A ⚡ tile is a flash: on only while held. <span class="gone">No programmer, no visualizer, no groups here.</span></li>
+      <li><b>APC40 grid matches the screen</b>: same position, same colour, dim when off, full when on. Default colours spread out by position so neighbours never match.</li>
+      <li><b>Masters collapse</b> into one bar (click it). Open it when you need the house-light fader.</li>
+      <li><b>GO bar trimmed:</b> Back, GO, Stop, Live/Next (with AUTO countdown), Clear, Grand master, Blackout. <span class="gone">Removed: Save, Highlight, Find, BPM.</span></li>
+    </ol>
+  </div>
+  <div>
+    <h2>Decisions before building</h2>
+    <ol class="q2">
+      <li>Quick cues = <b>masters with the Toggle action</b>, laid out on the APC40 pad grid (pads already are masters 1–40). Same trigger path, MCP and OSC for free. Or do you want a separate quick-cue list?</li>
+      <li>BPM / tap tempo: hidden in Simple, or kept small because some cues follow the beat?</li>
+      <li>Should the AUTO/MANUAL badge and countdown also go into Full view's cue list? (I'd say yes.)</li>
+      <li>Pages rail: keep it (shown), or collapse to a page picker over the cue list for more room?</li>
+    </ol>
+  </div>
+</div>
+
+<script>
+const tiles=[
+ ['Fog on','toggle',1],['Low fog · Cloud 9','toggle',0],['Haze','toggle',0],['Flute fog pulse','flash',0],['Lightning','flash',0],['Strobe hit','flash',0],['Audience blinders','flash',0],['Kill house','toggle',0],
+ ['House 30%','toggle',0],['Warm stage wash','toggle',1],['Cool stage wash','toggle',0],['Dream stars','toggle',0],['Rain gobos','toggle',0],['Gabriel special','toggle',1],['Band · piano','toggle',0],['Band · drums','toggle',0],
+ ['Face lights up','toggle',0],['Backlight chase','toggle',0],null,null,null,null,null,null];
+// spread-out defaults: APC40 palette entries, neighbours never the same hue
+const cols=['#FF0000','#FF5400','#FFFF00','#00FF00','#00A9FF','#0000FF','#5400FF','#FF00FF','#FFBD6C','#00FF99','#4C88FF','#FF4C87','#88FF4C','#874CFF','#4CC3FF','#FF4C4C','#00FF55','#FFFF4C'];
+const grid=document.getElementById('grid'),pads=document.getElementById('pads');
+const dim=h=>{const n=parseInt(h.slice(1),16);return `rgb(${(n>>16&255)*.28|0},${(n>>8&255)*.28|0},${(n&255)*.28|0})`};
+const padEls=[];
+for(let i=0;i<40;i++){const p=document.createElement('i');pads.appendChild(p);padEls.push(p)}
+tiles.forEach((t,i)=>{
+  const b=document.createElement('button');
+  if(!t){b.className='q empty';b.textContent='+';grid.appendChild(b);return}
+  const c=cols[i%cols.length];b.style.setProperty('--c',c);
+  b.className='q'+(t[1]==='flash'?' flash':'')+(t[2]?' on':'');
+  b.innerHTML=`<div class="qn">${t[0]}</div><div class="qf"><span>Pad ${i+1}</span><span class="st">${t[1]==='flash'?'HOLD':(t[2]?'ON':'OFF')}</span></div>`;
+  const sync=()=>{const on=b.classList.contains('on');b.querySelector('.st').textContent=t[1]==='flash'?'HOLD':(on?'ON':'OFF');padEls[i].style.background=on?c:dim(c);padEls[i].style.boxShadow=on?`0 0 6px ${c}`:'none'};
+  if(t[1]==='flash'){b.onpointerdown=()=>{b.classList.add('on');sync()};b.onpointerup=b.onpointerleave=()=>{b.classList.remove('on');sync()}}
+  else b.onclick=()=>{b.classList.toggle('on');sync()};
+  grid.appendChild(b);sync();
+});
+</script>
+</body>
+</html>

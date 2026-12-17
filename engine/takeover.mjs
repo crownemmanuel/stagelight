@@ -36,6 +36,7 @@ export function describeCommand(name,args={},show={}){
   case 'trigger.fire':return 'trigger '+(show.triggers?.find(t=>t.id===args.id)?.name??args.id);
   case 'blackout.set':return args.enabled?'Blackout on':'Blackout off';
   case 'master.set':return `Master ${Math.round((args.value??0)*100)}%`;
+  case 'quick.trigger':return `quick cue ${args.id}${args.down===false?' release':''}`;
   case 'masters.trigger':return `master ${args.slot}${args.down===false?' release':''}`;
   case 'scene.go':return 'Scene '+args.id;
   default:return name;
