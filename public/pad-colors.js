@@ -16,6 +16,10 @@ export function dimColor(hex){const f=nearestColor(hex);return f>=4&&f<64?f-f%4+
 // eight looks different on the pads and the desk (1 red, 2 orange … 8 magenta, again for 9-16). All are exact pad colours.
 export const AUTO_COLORS=[5,9,13,21,37,45,49,53].map(i=>PALETTE[i].toLowerCase());
 export function masterColor(show,slot){if(slot.color)return slot.color;const i=show.masters.slots.findIndex(s=>s.id===slot.id);return AUTO_COLORS[Math.max(0,i)%8]}
+// Quick cues (docs/QUICK-CUES.md): with no colour of their own they are spread out by pad position over fourteen exact pad
+// colours, so a tile never matches the one beside it or the one above it (the grid is eight wide).
+export const QUICK_COLORS=[5,9,13,17,21,29,33,37,41,45,49,53,57,8].map(i=>PALETTE[i].toLowerCase());
+export const quickColor=q=>q.color??QUICK_COLORS[(q.pad-1)%QUICK_COLORS.length];
 // What a pad lit at full actually shows for that colour.
 export const padColor=hex=>PALETTE[nearestColor(hex)];
 // Full-brightness palette entries offered as master colours: each is shown exactly by the pads.

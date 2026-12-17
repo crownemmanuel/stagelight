@@ -14,6 +14,7 @@ import {goboIcon,goboName,GOBOS} from './gobos.js?v=ui-2';
 import {keyOf,keyLabel,reservedReason} from './keys.js';
 import {fmtSeconds,cueTime,isTyping,createMessageLog,entryByNumber,shortcutRows,presetLayer,argControls,argLabel,outputBar,undoText} from './desk-ux.js';
 import {mountAssistant} from './assistant.js?v=ui-2';
+import {createQuickCues} from './quick-cues.js';
 let assistant=null;
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -26,6 +27,9 @@ let show,runtime,schema,token,build,deskBuild,stage,toastTimer,rev=0;
 let mode=store.get('mode','show'),pageId=store.get('page',null),standby=null,selected=[],group=null;
 // The masters are the default pane under the stage (operator request 2026-11-28). A viewer from before then is moved to them once; after that their own choice is kept.
 if(store.get('paneDefault','')!=='masters'){store.set('paneDefault','masters');store.set('bottomPane','masters')}
+// Simple view (docs/QUICK-CUES.md): a per-viewer choice in the Show tab for pre-programmed shows: cue list first, quick cues
+// in the middle, masters folded away, nothing for programming. Kept in browser storage, never in the show.
+let simple=store.get('simple','0')==='1',mastersOpen=store.get('simpleMasters','0')==='1';const simpleOn=()=>simple&&mode==='show';
 let railTab=store.get('railTab','pages'),pane=store.get('bottomPane','masters'),sceneKey='';
 let fxMode=store.get('fxMode','preview'),ovTab='props',stageView=store.get('stageView','stage'),viewSource='live',selectionRevision=0,side='cues',progTab='look',editingEntry=null,ledOpen=false,positionMode='joystick',presetPool=store.get('presetPool','position'),joystickSpeed=.1,destroyJoystick=null,aligning=null,liveKey='';
 const format=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
@@ -70,7 +74,7 @@ const quiet=p=>p.catch(()=>{});
 // A standby or open entry that is no longer on the page is dropped, so GO is never left disabled by a deleted cue.
 let refreshing=null;
 function refresh(){return refreshing??=(async()=>{try{const v=await fetch('/api/state').then(r=>r.json());show=v.show;runtime=v.runtime;rev=runtime.revision;if(!show.pages.some(p=>p.id===pageId))pageId=runtime.stack?.page??show.pages[0]?.id??null;const pg=page();if(standby&&!pg?.cues.some(e=>e.id===standby))standby=null;if(editingEntry&&!pg?.cues.some(e=>e.id===editingEntry))editingEntry=null;if(group&&group!=='all'&&!show.groups.some(g=>g.id===group))group=null;selected=selected.filter(id=>show.fixtures.some(f=>f.id===id));if(stage){stage.setFixtures(visibleFixtures(show));syncLedWall()}drawAll();paint(runtime)}finally{refreshing=null}})()}
-function drawAll(){drawPages();drawGroups();drawChips();drawMasters();applyPane();paintShortcutTitles();if(mode==='library'){if(libCue&&!show.cues.some(c=>c.id===libCue))libCue=null;$('#libraryView').innerHTML='';applyStageView()}drawSide();drawSelectionBar();drawLedTray();paintShowFile(runtime)}
+function drawAll(){applySimple();drawPages();drawGroups();drawChips();drawMasters();applyPane();paintShortcutTitles();if(mode==='library'){if(libCue&&!show.cues.some(c=>c.id===libCue))libCue=null;$('#libraryView').innerHTML='';applyStageView()}drawSide();drawSelectionBar();drawLedTray();paintShowFile(runtime)}
 // Fixture lookup indexed per show object: paint() asks for hundreds of fixtures ten times a second.
 let fixtureIndex=null,fixtureIndexFor=null;const fixture=id=>{if(fixtureIndexFor!==show?.fixtures){fixtureIndexFor=show?.fixtures;fixtureIndex=new Map((show?.fixtures??[]).map(f=>[f.id,f]))}return fixtureIndex.get(id)};
 // Styles cost layout and paint even when unchanged, so each live dot remembers what it last showed.
@@ -84,7 +88,27 @@ function current(){return progFrames(runtime).find(f=>f.id===selected[0])??{colo
 function ensureStageView(){if(stage?.mode==='reference'){stage.setView('front');$$('[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view==='front'))}}
 
 // ── Mode ──
-function setMode(m){if(m==='library'&&mode!=='library')libPeek=false;mode=m;store.set('mode',m);document.body.dataset.mode=m;$$('.mode-switch [data-mode]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.mode===m)));if(m==='show'&&side==='program')side=selected.length?'override':'cues';if(m==='build'&&side==='override')side='program';cancelAlignment();drawAll();applyStageView();paint(runtime)}
+function setMode(m){if(m==='library'&&mode!=='library')libPeek=false;mode=m;store.set('mode',m);document.body.dataset.mode=m;applySimple();$$('.mode-switch [data-mode]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.mode===m)));if(m==='show'&&side==='program')side=selected.length?'override':'cues';if(m==='build'&&side==='override')side='program';cancelAlignment();drawAll();applyStageView();paint(runtime)}
+
+// ── Simple view (docs/QUICK-CUES.md) ──
+const quick=createQuickCues({$,$$,esc,command,quiet,toast,dialog,confirmDialog,getShow:()=>show,getRuntime:()=>runtime,fillIcons});
+function applySimple(){const on=simpleOn();document.body.classList.toggle('simple',on);$$('#viewSwitch [data-simple]').forEach(b=>b.setAttribute('aria-selected',String((b.dataset.simple==='1')===simple)));const qp=$('#quickPanel');if(qp){qp.hidden=!on;if(on&&show)quick.draw()}}
+function setSimple(v){simple=v;store.set('simple',v?'1':'0');if(v&&side==='override')side='cues';drawAll();applyStageView();paint(runtime)}
+// LIVE and NEXT, large, over the cue list. NEXT says whether it fires by itself (the live entry auto-follows) or waits for GO.
+function simpleHero(){return `<div class="sv-hero"><div class="sv-slot live" id="svLive"><label>● LIVE</label><strong id="svLiveName">—</strong><div class="sv-bar"><i id="svLiveBar"></i></div><small id="svLiveTime"></small></div><div class="sv-slot next"><label>NEXT</label><strong id="svNextName">—</strong><span id="svNextFollow" class="sv-follow" hidden><i class="sv-ring"></i><span></span></span><small id="svNextMeta"></small></div></div>`}
+function paintSimpleHero(r,p,stack,onPage,next,autoNext){
+ if(!$('#svLive'))return;const pb=r.playback;
+ setText($('#svLiveName'),$('#nowName').textContent);$('#svLiveBar').style.width=pb?Math.min(100,pb.elapsed/pb.duration*100)+'%':'0';
+ setText($('#svLiveTime'),pb?(r.transition?`Fading in · ${(r.transition.duration*(1-r.transition.progress)).toFixed(1)} s`:cueTime(pb)+(pb.paused?' · paused':'')):'Nothing running');
+ setText($('#svNextName'),next?entryName(next):onPage?'End of list':'—');
+ const f=$('#svNextFollow'),state=!next?'':autoNext?'auto':'manual';f.hidden=!next;if(f.dataset.state!==state){f.dataset.state=state;f.className='sv-follow '+state}
+ if(autoNext){const w=stack.follow.wait;f.style.setProperty('--k',String(w>0?Math.min(1,1-stack.follow.remaining/w):1));setText(f.lastChild,`AUTO · fires in ${format(Math.ceil(stack.follow.remaining))}`)}
+ else if(next)setText(f.lastChild,'MANUAL · waits for GO');
+ setText($('#svNextMeta'),next?(next.fade>0?`Fade ${fmtSeconds(next.fade)}`:'Cut')+(next.follow==='auto'?' · then the cue after it follows automatically':''):'');
+}
+// In Simple view the masters fold into one bar under the quick cues; open it for a house-light fader.
+function paintMastersFold(){const b=$('#mastersFold');if(!b)return;const on=simpleOn();b.hidden=!on;if(!on||!show)return;const used=slots().filter(m=>m.cue);b.setAttribute('aria-expanded',String(mastersOpen));b.classList.toggle('open',mastersOpen);
+ b.innerHTML=`${icon('right')}<strong>Masters</strong><small>${used.length} in use</small><span class="peek">${mastersOpen?'Click to fold them away':used.slice(0,6).map(m=>esc(slotName(m))).join(' · ')}</span>`}
 
 // ── Pages rail ──
 function drawPages(){
@@ -138,7 +162,7 @@ function applyStageView(){
  const lib=mode==='library'&&!libPeek;document.body.classList.toggle('lib-view',lib);$('#libraryView').hidden=!lib;$('#libBack').hidden=!(mode==='library'&&libPeek);if(lib)drawLibraryView();
  const grid=!lib&&(stageView==='groups'||visOut());document.body.classList.toggle('vis-out',visOut());
  const pop=$('#popoutButton');if(pop){pop.classList.toggle('active',visOut());pop.title=visOut()?'Bring the visualizer back into this window':'Pop out the visualizer into its own window (drag it to another screen)';pop.innerHTML=icon(visOut()?'dock':'popout')}document.body.classList.toggle('grid-view',grid);$('#groupGrid').hidden=!grid;
- $$('[data-stage-view]').forEach(b=>b.classList.toggle('active',b.dataset.stageView===(grid?'groups':'stage')));stage?.setPaused(grid||lib);if(grid)drawGroupGrid();
+ $$('[data-stage-view]').forEach(b=>b.classList.toggle('active',b.dataset.stageView===(grid?'groups':'stage')));stage?.setPaused(grid||lib||simpleOn());if(grid)drawGroupGrid();
 }
 // ── Visualizer pop-out: a second window (another screen) runs its own 3D stage from the same engine stream ──
 let visWin=null,visSource='';
@@ -341,7 +365,7 @@ let sideScroll={key:'',tops:[]};
 function drawSide(){
  destroyJoystick?.();destroyJoystick=null;const el=$('#sidePanel'),scrollKey=[mode,side,progTab,ovTab].join('|');
  if(sideScroll.key===scrollKey)sideScroll.tops=[...el.querySelectorAll('.prog-body,.cue-list')].map(n=>n.scrollTop);
- if(mode==='show'&&side==='override'&&selected.length)el.innerHTML=overridePanel();
+ if(mode==='show'&&side==='override'&&selected.length&&!simpleOn())el.innerHTML=overridePanel();
  else if(mode==='build'){if(side==='override')side='program';el.innerHTML=`<div class="side-tabs"><button data-side="cues" class="${side!=='program'?'active':''}"><span data-icon="list"></span>Cue list</button><button data-side="program" class="${side==='program'?'active':''}"><span data-icon="sliders"></span>Programmer${selected.length?`<b>${selected.length}</b>`:''}</button></div>`+(side==='program'?programmerPanel():cueListPanel(true))}
  else if(mode==='library')el.innerHTML=cueSheet();
  else el.innerHTML=cueListPanel(false);
@@ -357,7 +381,7 @@ function bindSide(){
 // ── Cue list ──
 function badges(e,cue){
  const fade=e.fade>0?`<span class="badge" title="Crossfade ${e.fade} s"><span data-icon="fade"></span>${fmtSeconds(e.fade)}</span>`:`<span class="badge" title="Hard cut"><span data-icon="cut"></span>Cut</span>`;
- const follow=e.follow==='auto'?`<span class="badge auto" title="Auto-follow to the next cue"><span data-icon="auto"></span>${fmtSeconds(e.wait!==undefined?e.wait:cue?.duration??0)}</span>`:'';
+ const follow=e.follow==='auto'?`<span class="badge auto" title="Auto: the next cue fires by itself ${fmtSeconds(e.wait!==undefined?e.wait:cue?.duration??0)} after this one starts"><span data-icon="auto"></span>Auto ${fmtSeconds(e.wait!==undefined?e.wait:cue?.duration??0)}</span>`:simpleOn()?`<span class="badge manual" title="Manual: the next cue waits for GO"><span data-icon="hand"></span>Manual</span>`:'';
  const kind=cue?.tracks?.length?`<span class="badge muted" title="Contains effects"><span data-icon="spark"></span></span>`:'';
  const mark=e.mark?`<span class="badge mark" title="Mark: fixtures this cue uses move to its colour, position and beam while dark during the cue before, so they come up ready"><span data-icon="moon"></span>Mark</span>`:'';
  return fade+follow+mark+kind;
@@ -365,7 +389,7 @@ function badges(e,cue){
 function cueListPanel(build){
  const p=page();if(!p)return `<div class="panel-empty">${icon('pages')}<p>Create a page to start a cue list.</p>${build?'<button class="primary" id="emptyNewPage">New page</button>':''}</div>`;
  const head=build?`<div class="page-head"><input id="pageName" value="${esc(p.name)}" aria-label="Page name"><div class="page-colors">${PAGE_COLORS.map(c=>`<button class="dot ${c===p.color?'active':''}" data-page-color="${c}" style="background:${c}" aria-label="Page color"></button>`).join('')}</div><button id="deletePage" class="round-button small danger" aria-label="Delete page" data-icon="trash"></button></div>`
-  :`<div class="page-head show"><i style="background:${esc(p.color??'#8bc9d0')}"></i><h2>${esc(p.name)}</h2><span class="count">${p.cues.length}</span><button class="round-button small page-release" id="pageRelease" data-icon="stop" title="Release this page: every running cue on ${esc(p.name)} fades out (1.5 s). Masters and other pages keep running." aria-label="Release all cues on ${esc(p.name)}"></button></div>`;
+  :(simpleOn()?simpleHero():'')+`<div class="page-head show"><i style="background:${esc(p.color??'#8bc9d0')}"></i><h2>${esc(p.name)}</h2><span class="count">${p.cues.length}</span><button class="round-button small page-release" id="pageRelease" data-icon="stop" title="Release this page: every running cue on ${esc(p.name)} fades out (1.5 s). Masters and other pages keep running." aria-label="Release all cues on ${esc(p.name)}"></button></div>`;
  const rows=p.cues.map((e,i)=>{const cue=cueOf(e),open=build&&editingEntry===e.id;return `<div class="cue-item ${open?'open':''}" data-entry-row="${esc(e.id)}"><button class="cue-row" data-entry="${esc(e.id)}" ${build?'':'title="Click to stand by · ▶ or double-click to GO now"'}><span class="cue-num">${i+1}</span><span class="cue-main"><strong>${esc(entryName(e))}</strong><span class="badges">${badges(e,cue)}</span></span><span class="cue-state"></span><span class="cue-progress"><i></i></span></button>${build?`<div class="row-actions"><button class="round-button small eye" data-preview-entry="${esc(e.id)}" title="Preview in the visualizer only" aria-label="Preview ${esc(entryName(e))}" data-icon="eye"></button><button class="round-button small danger stop-entry" data-stop-entry="${esc(e.cue)}" title="Release this cue: it fades out, others keep running" aria-label="Release ${esc(entryName(e))}" data-icon="stop" hidden></button><button class="round-button small" data-go-entry="${esc(e.id)}" title="Run this cue" data-icon="play"></button><button class="round-button small" data-edit-entry="${esc(e.id)}" title="Edit" data-icon="edit"></button></div>`:`<div class="row-actions"><button class="round-button eye" data-preview-entry="${esc(e.id)}" title="Preview in the visualizer only — not live" aria-label="Preview ${esc(entryName(e))}" data-icon="eye"></button><button class="round-button danger stop-entry" data-stop-entry="${esc(e.cue)}" title="Release this cue: it fades out, others keep running" aria-label="Release ${esc(entryName(e))}" data-icon="stop" hidden></button><button class="round-button go-now" data-go-entry="${esc(e.id)}" title="GO this cue now" aria-label="GO ${esc(entryName(e))} now" data-icon="go"></button></div>`}${open?entryEditor(p,e,i):''}</div>`}).join('');
  const add=build?`<div class="add-bar"><button id="addRecord" class="add-button"><span data-icon="record"></span>Record look</button><button id="addLibrary" class="add-button"><span data-icon="library"></span>Library</button></div>`:'';
  return `<div class="cue-panel">${head}<div class="cue-list">${rows||`<div class="panel-empty small"><p>${build?'Add cues with Record look, Effect or Library.':'This page has no cues yet. Build them in Build mode.'}</p></div>`}</div>${add}</div>`;
@@ -915,10 +939,10 @@ let learning=null,conflict=null,masterQueue=Promise.resolve();const heldMasters=
 const slots=()=>show?.masters?.slots??[],slotIndex=id=>slots().findIndex(m=>m.id===id),slotOf=id=>slots().find(m=>m.id===id);
 const slotCue=m=>m?.cue?show.cues.find(c=>c.id===m.cue):null,slotName=m=>m.label??slotCue(m)?.name??'';
 // The pane under the stage shows the fixture buttons or the masters (per viewer). Library mode always shows the masters.
-const paneShown=()=>mode==='library'?'masters':pane;
+const paneShown=()=>mode==='library'?'masters':simpleOn()?(mastersOpen?'masters':'none'):pane;
 function setPane(p){pane=p;store.set('bottomPane',p);applyPane()}
 function applyPane(){
- const p=paneShown();$('.fixture-strip').hidden=p!=='fixtures';$('#mastersPane').hidden=p!=='masters';
+ const p=paneShown();$('.fixture-strip').hidden=p!=='fixtures';$('#mastersPane').hidden=p!=='masters';paintMastersFold();
  $$('[data-pane]').forEach(b=>{const on=b.dataset.pane===p;b.classList.toggle('active',on);b.setAttribute('aria-pressed',String(on));b.title=(on?'Hide the ':'Show the ')+(b.dataset.pane==='masters'?'masters':'fixture buttons')+' under the stage'});
  if(p==='masters')paintBank();
 }
@@ -1710,7 +1734,7 @@ function armDialog(){if(runtime.output.armed)return confirmDialog('Turn output o
 // ── 10 Hz paint: readback only, no structural redraws ──
 function paint(r){
  if(!r)return;paintOutputHint(r);paintOutputState();paintRunning(r);
- runtime=r;paintAgentStatus(r);assistant?.paint(r);paintMasters(r);paintLibrary(r);paintHolds(r);paintFailures(r);paintUndo(r);if(show){paintScene(r);paintTempo(r);paintLock(r);paintTakeover(r);paintResume(r);paintHealth(r);paintHits(r);paintShowFile(r);paintCloud(r);paintFirebase(r)}
+ runtime=r;if(simpleOn())quick.paint(r);paintAgentStatus(r);assistant?.paint(r);paintMasters(r);paintLibrary(r);paintHolds(r);paintFailures(r);paintUndo(r);if(show){paintScene(r);paintTempo(r);paintLock(r);paintTakeover(r);paintResume(r);paintHealth(r);paintHits(r);paintShowFile(r);paintCloud(r);paintFirebase(r)}
  if(show&&r.selection&&r.selection.revision>selectionRevision){const first=!selectionRevision;selectionRevision=r.selection.revision;if(!first||r.selection.ids.length)applySelection(r.selection.ids,r.selection.group)}if(!engineReady){engineReady=true;$('#engineStatus').innerHTML='<i></i>Engine ready'}document.body.classList.toggle('live',r.output.armed);
  setText($('.preview-label'),stage?.mode==='reference'?'Reference render · not live lighting':r.output.armed?'Live view · output on':'Live view · output off');drawPreviewBanner(r);
  stage?.setLedPlaying(!r.output.armed);
@@ -1722,7 +1746,8 @@ function paint(r){
  if(onPage&&standby===stack.entry)standby=null;
  const nextId=standby??(onPage?stack.next?.entry:p?.cues[0]?.id),next=p?.cues.find(e=>e.id===nextId);
  setText($('#nextName'),next?entryName(next):onPage?'End of list':'—');
- setText($('#nextMeta'),next?(standby?'Standing by · ':'')+(onPage&&!standby&&stack.follow?`Auto in ${Math.ceil(stack.follow.remaining)}s`:next.fade>0?`Fade ${next.fade}s`:'Cut'):'');
+ const autoNext=onPage&&!standby&&stack.follow;setText($('#nextMeta'),next?(standby?'Standing by · ':'')+(autoNext?`Auto in ${Math.ceil(stack.follow.remaining)}s`:(onPage&&!standby&&stack.entry?'Manual · waits for GO · ':'')+(next.fade>0?`Fade ${next.fade}s`:'Cut')):'');$('#nextMeta').classList.toggle('auto',!!(next&&autoNext));
+ if(simpleOn())paintSimpleHero(r,p,stack,onPage,next,autoNext);
  $('#goButton').disabled=!next;$('#backButton').disabled=!(stack&&stack.index>0);
  const blindGo=!!r.blind?.enabled;if($('#goButton').classList.contains('blind-go')!==blindGo){$('#goButton').classList.toggle('blind-go',blindGo);$('#goButton').lastChild.textContent=blindGo?'PREVIEW':'GO';$('#goButton').title=blindGo?'Blind: GO previews the next cue, not live. Shift+Space or Send to live plays it.':''}
  // Cue list live / standby / done marks
@@ -1770,6 +1795,8 @@ $('#holdChip').onclick=e=>{e.stopPropagation();const r=runtime,kills=r?.kills??[
  $$('#ctxMenu [data-ctx]').forEach(x=>x.onclick=()=>{closeMenu();const k=kills[+x.dataset.i];({unkill:()=>quiet(command('kill.set',k.group?{group:k.group,killed:false}:{slot:k.slot,killed:false})),unkillAll:()=>quiet(command('kill.clear',{})),unpark:()=>quiet(command('park.set',{ids:parked,parked:false}).then(()=>toast('Unparked: those fixtures follow the cues again.')))})[x.dataset.ctx]()})};
 // ── Wiring ──
 $$('.mode-switch [data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
+$$('#viewSwitch [data-simple]').forEach(b=>b.onclick=()=>setSimple(b.dataset.simple==='1'));
+$('#mastersFold').onclick=()=>{mastersOpen=!mastersOpen;store.set('simpleMasters',mastersOpen?'1':'0');applyPane()};
 $('#newPage').onclick=newPage;
 $('#blindButton').onclick=()=>setBlind(!runtime.blind?.enabled);
 $('#goButton').onclick=()=>go(standby);

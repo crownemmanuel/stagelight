@@ -1,7 +1,7 @@
 // MIDI (docs/MIDI-AND-SOUND.md): a virtual "StageLight" output port that ProPresenter and other apps can map notes from,
 // and native controllers (APC40 mkII) with a default profile the operator changes in the visual editor. Every control
 // goes through the same engine commands as the desk, MCP and OSC, one at a time in the order they arrive.
-import * as APC from '../controllers/apc40mk2.mjs';import {PROFILE_DEFS} from '../model.mjs';import {masterColor,padColor} from '../../public/pad-colors.js';
+import * as APC from '../controllers/apc40mk2.mjs';import {PROFILE_DEFS} from '../model.mjs';import {masterColor,padColor,quickColor} from '../../public/pad-colors.js';
 const PROFILE='apc40mk2';
 export class Midi{
  constructor(engine,io){
@@ -20,7 +20,11 @@ export class Midi{
   else if(!input&&this.apc){this.apc=null;this.shift=false;this.io.send({op:'midi.close',id:'apc'});this.engine.log('APC40 mkII disconnected')}
   if(!!this.apc!==!!this.beat||this.beatBpm!==this.bpm())this.metronome();
  }
- profile(){const saved=(this.engine.show.controllers??[]).find(c=>c.id===PROFILE);return {id:PROFILE,model:'apc40mk2',name:saved?.name??'APC40 mkII',map:{...APC.DEFAULT_MAP,...saved?.map},deskNumbers:saved?.deskNumbers??'auto',deskColors:saved?.deskColors??'auto'}}
+ profile(){const saved=(this.engine.show.controllers??[]).find(c=>c.id===PROFILE);return {id:PROFILE,model:'apc40mk2',name:saved?.name??'APC40 mkII',map:{...APC.DEFAULT_MAP,...saved?.map},deskNumbers:saved?.deskNumbers??'auto',deskColors:saved?.deskColors??'auto',pads:saved?.pads??'auto'}}
+ // Quick cues on the pads (docs/QUICK-CUES.md): the 40 pads mapped to master.press fire the quick cue on the same pad instead.
+ quickPads(){const p=this.profile().pads;return p==='quick'||(p==='auto'&&(this.engine.show.quickCues?.length??0)>0)}
+ quickAt(n){return (this.engine.show.quickCues??[]).find(q=>q.pad===n)}
+ padNumber(c){const m=/^pad-(\d+)$/.exec(c.id);return m?+m[1]:null}
  // A note on the virtual port; GO sends turn themselves off after offMs so ProPresenter sees a clean press.
  note({note,channel=1,velocity=100},down,offMs){
   this.io.send({op:'midi.send',port:'virtual',bytes:down?[0x90|(channel-1),note,velocity]:[0x80|(channel-1),note,0]});
@@ -39,6 +43,7 @@ export class Midi{
  run(a,ev,c){
   const e=this.engine,cmd=(name,args)=>{this.queue=this.queue.then(()=>e.command(name,args,{lean:true})).catch(err=>e.log(`APC40 · ${ev.control}: ${err.message}`))};
   const press=c.kind==='pad'||c.kind==='button',down=ev.value===1,slot=a.do.startsWith('master.')?this.slotAt(a.n):a.do.startsWith('bank.')&&a.n?this.slotAt(a.n,true):null;
+  if(a.do==='master.press'&&this.padNumber(c)&&this.quickPads()){const q=this.quickAt(this.padNumber(c));if(q&&press)cmd('quick.trigger',{id:q.id,down});return}
   switch(a.do){
    case 'master.press':case 'bank.press':if(slot?.cue&&press)cmd('masters.trigger',{slot:slot.id,down});else if(slot?.cue&&!press)cmd('masters.level',{slot:slot.id,level:ev.value});return;
    case 'master.sound':case 'bank.sound':if(slot?.sound&&down)cmd('masters.sound',{slot:slot.id});return;
@@ -91,8 +96,9 @@ export class Midi{
   const pad=(id,hex,state)=>{if(!hex||state==='empty')return want.set(id,[[...APC.ledMessage(id,0)]]);const full=APC.nearestColor(hex,1),dim=APC.dimColor(hex);
    want.set(id,state==='held'?[APC.ledMessage(id,dim,APC.LED.solid),APC.ledMessage(id,full,APC.LED.pulse)]:state==='paused'?[APC.ledMessage(id,full,APC.LED.solid),APC.ledMessage(id,dim,APC.LED.blink)]:[APC.ledMessage(id,state==='running'?full:dim,APC.LED.solid)])};
   const stateOf=s=>!s?.cue?'empty':held.has(s.id)?'held':running.get(s.cue)?.paused?'paused':running.has(s.cue)?'running':'idle';
-  const map=this.profile().map;
+  const map=this.profile().map,quick=this.quickPads()?e.quickRuntime():null,qOn=new Set(quick?.on),qHeld=new Set(quick?.held);
   for(const c of APC.CONTROLS){const a=map[c.id];if(!c.led)continue;
+   if(a?.do==='master.press'&&c.led==='rgb'&&this.padNumber(c)&&this.quickPads()){const q=this.quickAt(this.padNumber(c));pad(c.id,q&&quickColor(q),!q?'empty':qHeld.has(q.id)?'held':qOn.has(q.id)?'running':'idle');continue}
    if(a?.do==='master.press'||a?.do==='bank.press'||a?.do==='bank.release'){const s=a.do==='master.press'?this.slotAt(a.n):this.slotAt(a.n,true),st=stateOf(s);
     if(c.led==='rgb')pad(c.id,s&&color(s),st);else want.set(c.id,[APC.ledMessage(c.id,st==='empty'||st==='idle'?0:c.led==='clip'&&st==='paused'?2:1)])}
    else if(a?.do==='master.sound'||a?.do==='bank.sound'){const s=a.do==='master.sound'?this.slotAt(a.n):this.slotAt(a.n,true),on=!!s?.sound&&s.sound.enabled!==false;if(c.led==='rgb')pad(c.id,s?.sound?'#4fd18b':null,!s?.sound?'empty':on?'running':'idle');else want.set(c.id,[APC.ledMessage(c.id,on?1:0)])}
