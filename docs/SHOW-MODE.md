@@ -49,15 +49,15 @@ UI: the Blind pill beside Show/Build; a violet BLIND banner with Live/Blind sour
 
 Right-click (long-press on touch) works on pages, cue rows and library cues, in Show and Build:
 
-- **Page**: open, GO first cue, rename (or double-click the page, or its title in Show), colour, duplicate (same library cues, new entries), new page, delete. Right-click empty rail space for New page; in Build a New page tile ends the list.
+- **Page**: open, GO first cue, rename (or double-click the page, or its title in Show), colour, duplicate (same library cues, new entries), new page, move to top / up / down / to bottom, delete. Right-click empty rail space for New page; in Build a New page tile ends the list, and page tiles can be dragged to reorder them (a line shows where the page will land).
 - **Cue row**: GO now, stop, preview, rename on this page, edit cue content, duplicate cue (a library copy added below), move up/down, remove from page.
 - **Library cue**: preview, run now, rename, edit, duplicate, add to the open page, put on a master, delete.
 
-Each item is an existing command (`page.save`, `page.delete`, `cue.save`, `cue.delete`, `page.go`, `preview.cue`, `cue.release`), so agents do the same through MCP. In a narrow side panel (360 px or less) the preview and edit buttons leave the cue row for the menu so the name stays readable.
+Each item is an existing command (`page.save`, `page.move`, `page.delete`, `cue.save`, `cue.delete`, `page.go`, `preview.cue`, `cue.release`), so agents do the same through MCP. In a narrow side panel (360 px or less) the preview and edit buttons leave the cue row for the menu so the name stays readable.
 
 ## Commands (all exposed as MCP tools `lights_*`)
 
-`page.save`, `page.delete`, `page.go`, `page.back`, `preview.cue`, `preview.stop`, `preview.go_live`, `blind.set`, `blind.apply`, `override.release`, `effect.apply`, `media.import`, `media.delete`, `ledwall.set`, `point.delete`, `group.delete`, `palette.delete`; `point.recall` gains optional `ids`; `look.capture` gains optional `page`/`fade`; `cue.play` gains optional `fade`. Readback: `status.runtime.stack`, `.transition`, `.release`; `schema.presets`, `schema.media`.
+`page.save`, `page.move`, `page.delete`, `page.go`, `page.back`, `preview.cue`, `preview.stop`, `preview.go_live`, `blind.set`, `blind.apply`, `override.release`, `effect.apply`, `media.import`, `media.delete`, `ledwall.set`, `point.delete`, `group.delete`, `palette.delete`; `point.recall` gains optional `ids`; `look.capture` gains optional `page`/`fade`; `cue.play` gains optional `fade`. Readback: `status.runtime.stack`, `.transition`, `.release`; `schema.presets`, `schema.media`.
 
 ## Pop-out visualizer (dual screen)
 
@@ -75,3 +75,7 @@ The pop-out button in the stage toolbar (next to LED wall) opens `/visualizer.ht
 ## Tests
 
 `tests/pages.test.mjs` covers GO/back/crossfade progress, auto-follow, overrides across GO and release fades, presets (including fade hold), group-limited position recall and protected deletes, migration and cascade on cue delete, media import/LED wall/delete, and MCP tool exposure.
+
+## Page order — 2026-12-18
+
+`page.move {id, to|before|after}` (`lights_page_move`) moves a page in the page list: `to` is a 0-based position (0 = top; past the end = bottom), `before`/`after` place it next to another page. Exactly one is required. It returns `created.order` (page IDs, top first). Only the list order changes: cue lists, running cues and the cue-list position stay as they are. It is a show edit (refused under the performance lock) and is not offered to the built-in assistant (128-tool limit). Before this, a new page always went to the end and nothing could move it (the operator wanted Pre-show above Prologue A).

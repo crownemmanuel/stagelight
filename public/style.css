@@ -62,6 +62,10 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relati
 .page-tile{display:flex;align-items:center;gap:11px;width:100%;text-align:left;padding:12px;margin-bottom:6px;border-radius:var(--r);border:1px solid transparent;position:relative}
 .page-tile:hover{background:var(--card)}
 .page-tile.selected{background:var(--card2);border-color:var(--line2)}
+/* Build: drag a page tile to reorder (page.move). The line shows where it will land. */
+.page-tile.dragging{opacity:.45}
+.page-tile.drop-before{box-shadow:0 -3px 0 var(--accent,#8bc9d0)}
+.page-tile.drop-after{box-shadow:0 3px 0 var(--accent,#8bc9d0)}
 .page-tile>i{width:6px;align-self:stretch;border-radius:3px;background:var(--page)}
 .page-tile strong{display:block;font-size:16px;font-weight:600;line-height:1.15}
 .page-tile small{color:var(--muted);font-size:12px}
@@ -1188,3 +1192,7 @@ body.simple .badge.auto{color:#9fe9f0;background:#13424a}
 .masters-fold small{color:var(--muted)}
 .masters-fold .peek{color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .masters-fold svg{transition:transform .2s}.masters-fold.open svg{transform:rotate(90deg)}
+/* Cue notes (page entry note): a short operator note beside the cue. */
+.cue-note{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:#ffe3a8;background:#f2c27c22;border:1px solid #f2c27c44;padding:1px 8px;border-radius:var(--pill);max-width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cue-note svg{width:11px;height:11px;flex-shrink:0}
+.badges{flex-wrap:wrap}

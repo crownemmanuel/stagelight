@@ -1183,6 +1183,12 @@ export class Engine{
    case 'page.mark':{const page=this.show.pages.find(p=>p.id===args.id);if(!page)throw Error('Unknown page');const want=args.entries&&new Set(args.entries);if(want)for(const e of want)if(!page.cues.some(x=>x.id===e))throw Error('Unknown cue list entry '+e);
     this.update(s=>{for(const e of s.pages.find(p=>p.id===args.id).cues)if(!want||want.has(e.id)){if(args.mark)e.mark=true;else delete e.mark}});created={marked:page.cues.filter(e=>(!want||want.has(e.id))).length,mark:args.mark};break;}
    case 'page.delete':this.update(s=>{s.pages=s.pages.filter(p=>p.id!==args.id)});if(this.stack?.page===args.id)this.stack=null;break;
+   // Page order is only the list order (show.pages): moving a page changes no cue list, running cue or stack position.
+   case 'page.move':{const given=['to','before','after'].filter(k=>args[k]!==undefined);if(given.length!==1)throw Error('Give exactly one of to, before or after');
+    const from=this.show.pages.findIndex(p=>p.id===args.id);if(from<0)throw Error('Unknown page');const ref=args.before??args.after;
+    if(ref!==undefined){if(ref===args.id)throw Error('A page cannot move next to itself');if(!this.show.pages.some(p=>p.id===ref))throw Error('Unknown page '+ref)}
+    this.update(s=>{const [p]=s.pages.splice(s.pages.findIndex(x=>x.id===args.id),1),at=ref===undefined?Math.min(args.to,s.pages.length):s.pages.findIndex(x=>x.id===ref)+(args.after!==undefined?1:0);s.pages.splice(at,0,p)});
+    created={order:this.show.pages.map(p=>p.id)};break}
    case 'page.timecode':{
     const result=mediaClock(this,args);
     if(['start','seek','sync','released','detached'].includes(result))this.safeTick();
