@@ -154,7 +154,7 @@ export class FirebaseSync{
    version:l?.version??null,cloudVersion:lt?.version??null,newer:lt&&['cloud-changes','both-changed','conflicts'].includes(st)?{version:lt.version,from:lt.from,createdAt:lt.createdAt}:null,
    conflicts:st==='conflicts'?this.pending.conflicts.length:0,lastSync:l?.at??null,error:this.error,emulator:!!this.config.emulator};
  }
- async status({versions=false,shows=false}={}){
+ async status({versions=false,shows=false,incoming=false,showId}={}){
   if(this.signedIn&&this.link())try{await this.run(()=>this.refresh())}catch{}
   const l=this.link();
   return {...(this.live()??{provider:'firebase',signedIn:false,state:'not-set-up'}),computer:this.computer,projectId:this.config.projectId,storageBucket:this.config.storageBucket,
@@ -162,7 +162,22 @@ export class FirebaseSync{
    link:l?{showId:l.showId,version:l.version,versionId:l.versionId,syncedAt:l.at}:null,latest:this.latest&&l&&this.latest.showId===l.showId?this.latest:null,
    pending:this.state()==='conflicts'?{conflicts:this.pending.conflicts,changes:this.pending.changes,from:this.pending.from,version:this.pending.version}:null,
    ...(versions&&this.signedIn&&l?{versions:await this.run(()=>this.versions(l.showId))}:{}),
-   ...(shows&&this.signedIn?{shows:await this.run(()=>this.shows())}:{})};
+   ...(shows&&this.signedIn?{shows:await this.run(()=>this.shows())}:{}),
+   ...(incoming&&this.signedIn?await this.run(()=>this.incoming({showId})).then(x=>({incoming:x}),err=>({incoming:null,incomingError:err.message})):{})};
+ }
+ // What a pull would take in, read-only, so the desk can show it and ask first (docs/FIREBASE-SYNC.md "Sync from cloud").
+ // action: open (not linked here: saved into the shows folder and opened) | replace | merge (changed on both) | nothing.
+ async incoming({showId}={}){
+  const e=this.engine,id=await this.resolveId(showId),latest=await this.readLatest(id);if(!latest)throw Error(`No show ${id} in the cloud`);
+  const n=latest.version,manifest=await this.getJson(`${PREFIX}shows/${id}/v${n}/manifest.json`).catch(()=>null);
+  const name=this.current(),l=name&&this.link(name)?.showId===id?this.link(name):null,changedHere=!!l&&this.localHash()!==l.baseHash;
+  if(l)this.latest=latest;
+  const action=!l?'open':l.history.includes(latest.versionId)?'nothing':changedHere?'merge':'replace';
+  let merge=null;
+  if(action==='merge'){const v=await this.readVersion(id,n);if(v.show){const m=mergeShows(this.readBase(id)??{},syncedShow(e.show),syncedShow(v.show),{});merge={conflicts:m.conflicts.length,theirs:m.changes.theirs.length,mine:m.changes.mine.length}}}
+  const files=manifest?.files??[];
+  return {showId:id,showName:latest.showName,version:n,from:latest.from,createdAt:latest.createdAt,counts:manifest?.counts??{},media:files.length,megabytes:Math.round(files.reduce((t,f)=>t+(f.size??0),0)/1e5)/10,
+   action,merge,here:{file:name??null,linked:!!l,version:l?.version??null,syncedAt:l?.at??null,changedHere,unsaved:e.revision!==e.savedRevision},armed:!!e.output.armed,locked:!!e.locked};
  }
 
  // ── Listing ──
@@ -273,10 +288,12 @@ export class FirebaseSync{
   if(shows.length>1)throw Error(`The cloud has ${shows.length} shows (${shows.map(s=>`${s.showName} [${s.showId}]`).join(', ')}): choose one with showId.`);
   return shows[0].showId;
  }
- async pull({showId,version,choices,all,discard,whileArmed}={}){
+ async pull({showId,version,expect,choices,all,discard,whileArmed}={}){
   this.guard({whileArmed},version!==undefined?'restore a cloud version':'take in the cloud version');
   const e=this.engine,id=await this.resolveId(showId),latest=await this.readLatest(id);if(!latest)throw Error(`No show ${id} in the cloud`);
   const restore=version!==undefined,n=version??latest.version;
+  // expect: the version the operator was shown (firebase.status {incoming}); never take a different one than they agreed to.
+  if(!restore&&expect!==undefined&&expect!==latest.version)throw Error(`The cloud moved on to v${latest.version} (from ${latest.from}) since you looked at v${expect}. Sync again to see it. Nothing was changed.`);
   if(!Number.isInteger(n)||n<1||n>latest.version)throw Error(`The cloud has no v${n} of this show (its current version is v${latest.version})`);
   const name=this.current(),linked=name&&this.link(name)?.showId===id?name:null;
   const v=await this.readVersion(id,n);if(restore&&!v.manifest&&!v.show)throw Error(`The cloud no longer has v${n}: it keeps the newest ${KEEP_VERSIONS} versions.`);this.checkShow(v.show,v.manifest,n);

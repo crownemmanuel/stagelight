@@ -147,3 +147,26 @@ test('a new bucket in the same project keeps the sign-in; a new project signs ou
  await e.command('firebase.configure',{config:CONFIG.replaceAll('demo-stagelight','other-project')});
  st=await e.command('firebase.status');assert.equal(st.signedIn,false,'another project needs its own sign-in');
 });
+
+test('Sync from cloud shows the version first (status incoming), and expect refuses a version the operator did not see',async()=>{
+ const fb=fakeFirebase(),home=mac(fb,'Home Mac'),venue=mac(fb,'Venue Mac');await signIn(home.e);await signIn(venue.e);
+ await home.e.command('cue.save',{cue:cue('verse','Verse')});await home.e.command('show.save',{name:'Sunday'});await home.e.command('firebase.push');
+ // Not linked on the venue yet: it would be opened.
+ let x=(await venue.e.command('firebase.status',{incoming:true})).incoming;
+ assert.equal(x.action,'open');assert.equal(x.version,1);assert.equal(x.showName,'Sunday');assert.equal(x.from,'Home Mac');assert.equal(x.here.linked,false);assert.ok(x.counts.cues>=1);
+ const before=JSON.stringify(venue.e.show);assert.equal(JSON.stringify(venue.e.show),before,'looking changes nothing');
+ assert.equal((await venue.e.command('firebase.pull',{showId:x.showId,expect:1,discard:true})).did,'opened');
+ x=(await venue.e.command('firebase.status',{incoming:true})).incoming;assert.equal(x.action,'nothing');assert.equal(x.here.version,1);
+ // Home pushes v2: the venue is shown v2 as a replace.
+ await home.e.command('cue.save',{cue:cue('chorus','Chorus')});await home.e.command('show.save',{});await home.e.command('firebase.push');
+ x=(await venue.e.command('firebase.status',{incoming:true})).incoming;assert.equal(x.action,'replace');assert.equal(x.version,2);assert.equal(venue.e.runtime().firebase.state,'cloud-changes');
+ // Home pushes v3 while the venue operator is looking at v2: taking "v2" is refused and nothing changes.
+ await home.e.command('cue.save',{cue:cue('bridge','Bridge')});await home.e.command('show.save',{});await home.e.command('firebase.push');
+ await assert.rejects(venue.e.command('firebase.pull',{expect:2}),/moved on to v3/);assert.ok(!venue.e.show.cues.some(c=>c.id==='chorus'));
+ assert.equal((await venue.e.command('firebase.pull',{expect:3})).did,'pulled');assert.ok(venue.e.show.cues.some(c=>c.id==='bridge'));
+ // Changed on both: shown as a merge with counts.
+ await venue.e.command('cue.save',{cue:cue('venue-only','Venue')});await venue.e.command('show.save',{});
+ await home.e.command('cue.save',{cue:cue('home-only','Home')});await home.e.command('show.save',{});await home.e.command('firebase.push');
+ x=(await venue.e.command('firebase.status',{incoming:true})).incoming;assert.equal(x.action,'merge');assert.ok(x.merge.theirs>=1);assert.ok(x.merge.mine>=1);assert.equal(x.merge.conflicts,0);assert.equal(x.here.changedHere,true);
+ await settle(venue.e);home.e.firebase.close();venue.e.firebase.close();
+});

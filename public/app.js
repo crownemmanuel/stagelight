@@ -1520,10 +1520,61 @@ function fbAfterPull(r){
  if(!r)return;if(r.did==='conflicts')return mergeDialog({conflicts:r.conflicts,changes:r.changes,from:runtime.firebase?.newer?.from},{resolve:pick=>command('firebase.pull',{choices:pick}).then(x=>{fbAfterPull(x)}),go:'Merge',note:'Push afterwards to send the merged show.'});
  if(r.did!=='nothing'){cancelAlignment();selected=[];group=null;standby=null;editingEntry=null;libCue=null;closeMasterPop();drawAll()}
  const failed=r.media?.failed?.length?` ${r.media.failed.length} media file${r.media.failed.length===1?'':'s'} could not be downloaded.`:'';
- toast(({nothing:r.hint??'Nothing newer in the cloud.',opened:`Opened “${r.name}” v${r.version} from the cloud.`,pulled:`Took in v${r.version} from the cloud.`,merged:`Merged v${r.version}: ${r.changes?.theirs?.length??0} change${r.changes?.theirs?.length===1?'':'s'} from the other computer, ${r.changes?.mine?.length??0} from this Mac. Push to send the result.`,restored:`Restored v${r.version}. Push to make it the cloud's newest version.`}[r.did]??'Done.')+failed+(r.did!=='nothing'&&runtime.output.armed?' Output is armed: the new look is live.':''));
+ const name=r.name??runtime.showFile?.name??'the show',text=({nothing:r.hint??`Nothing newer in the cloud: this Mac already has v${r.version}.`,opened:`Opened “${name}” v${r.version} from the cloud.`,pulled:`Took in v${r.version}. This Mac now has v${r.version} of “${name}”.`,merged:`Merged v${r.version}: ${r.changes?.theirs?.length??0} change${r.changes?.theirs?.length===1?'':'s'} from the other computer, ${r.changes?.mine?.length??0} kept from this Mac. Push to send the result.`,restored:`Restored v${r.version}. Push to make it the cloud's newest version.`}[r.did]??'Done.')+failed+(r.did!=='nothing'&&runtime.output.armed?' Output is armed: the new look is live.':'');
+ toast(text);setTimeout(()=>fbDone(r.did==='nothing'?'Already in step':r.did==='merged'?'Merged':'Synced',text,{ok:!failed,push:['merged','restored'].includes(r.did)}),0);
+}
+// The result pop-up: a tick and what changed, so a sync never happens silently.
+function fbDone(title,text,{ok=true,push=false}={}){
+ dialog(title,`${fbNote(ok?'ok':'warn',esc(text))}${fbStateLine()}<div class="dialog-actions">${push?'<button class="chip-button" id="fbDonePush"><span data-icon="cloud"></span>Push now</button>':''}<button class="primary" id="fbDoneClose">Done</button></div>`);
+ $('#fbDoneClose').onclick=()=>$('#dialog').close();if($('#fbDonePush'))$('#fbDonePush').onclick=()=>fbPush();
+}
+const fbNote=(tone,html)=>`<p class="fb-note ${tone}">${icon(tone==='ok'?'check':'warning')}<span>${html}</span></p>`;
+const fbCounts=c=>[c?.cues!=null?`${c.cues} cue${c.cues===1?'':'s'}`:'',c?.pages!=null?`${c.pages} page${c.pages===1?'':'s'}`:'',c?.fixtures!=null?`${c.fixtures} fixtures`:'',c?.groups!=null?`${c.groups} groups`:''].filter(Boolean).join(' · ');
+function fbStateLine(){const c=runtime?.firebase;if(!c)return '';return `<p class="hint">${esc(c.file?`“${c.file}”`:'')}${c.version?` · this Mac has v${c.version}`:''}${c.cloudVersion?` · cloud v${c.cloudVersion}`:''}</p>`}
+// The pill (as LiveStage's More → Cloud sync): this Mac and the cloud side by side, then Sync from cloud… shows the
+// version before anything is taken in. Nothing is sent or taken in until a button here is pressed.
+async function firebaseSync(){
+ const c=runtime?.firebase;if(!c||['not-set-up','signed-out'].includes(c.state))return firebaseSettings();
+ dialog('Firebase cloud','<p class="hint">Reading the cloud…</p>');
+ let st;try{st=await command('firebase.status')}catch{return}
+ if(!$('#dialog').open||$('#dialogTitle').textContent!=='Firebase cloud')return;
+ const lt=st.latest,[label,title,cls]=FB_TEXT[st.state]??['','',''],changed=['local-changes','both-changed'].includes(st.state);
+ const here=st.file?`<strong>“${esc(st.file)}”</strong><small>${st.link?`Has v${st.link.version}${st.link.syncedAt?` · synced ${esc(when(st.link.syncedAt))}`:''}`:'Not in the cloud yet'}</small>${changed?'<small class="fb-changed">Changed here since</small>':''}`:'<strong>No show file</strong><small>Save the show (⌘S) to push it</small>';
+ const cloud=lt?`<strong>v${lt.version}</strong><small>From ${esc(lt.from)} · ${esc(when(lt.createdAt))}</small>`:st.link?'<strong>Not found</strong><small>Push to put it there</small>':'<strong>Not linked</strong><small>Sync from cloud to pick a show</small>';
+ dialog('Firebase cloud',`<p class="hint">${esc(st.account??'')} · ${esc(st.projectId??'')}${st.emulator?' (emulator)':''} · on ${esc(st.computer??'')}. Nothing is sent or taken in until you press a button.</p>
+  <div class="fb-cards"><div class="fb-card"><span class="fb-side">This Mac</span>${here}</div><div class="fb-card"><span class="fb-side">Cloud</span>${cloud}</div></div>
+  <p class="fb-state ${cls}"><strong>${esc(label)}</strong> · ${esc(title.replace(/ · click.*$/,''))}</p>${st.error?fbNote('warn',esc(st.error)):''}
+  <div class="dialog-actions"><button class="ghost-button" id="fbSyncSettings">Settings…</button><button class="chip-button" id="fbSyncVersions" ${st.link?'':'disabled'}>Versions…</button><button class="chip-button" id="fbSyncPush" ${st.file?'':'disabled'}><span data-icon="cloud"></span>Push this version</button><button class="primary" id="fbSyncPull">Sync from cloud…</button></div>`);
+ $('#fbSyncSettings').onclick=firebaseSettings;$('#fbSyncVersions').onclick=firebaseVersions;$('#fbSyncPush').onclick=()=>fbPush();
+ $('#fbSyncPull').onclick=()=>st.link?fbReview():firebaseShows();
+}
+// The version a pull would take in, with what it does here, and Take vN. The pull carries expect: if the cloud moved on
+// in the meantime, nothing is changed and the operator sees the newer one.
+async function fbReview(showId){
+ dialog('Sync from cloud','<p class="hint">Reading the version in the cloud…</p>');
+ let st;try{st=await command('firebase.status',{incoming:true,...(showId?{showId}:{})})}catch{return}
+ if(!$('#dialog').open||$('#dialogTitle').textContent!=='Sync from cloud')return;
+ const x=st.incoming;
+ if(!x){dialog('Sync from cloud',`${fbNote('warn',esc(st.incomingError??'There is nothing in the cloud to take in.'))}<div class="dialog-actions"><button class="primary" id="fbBack">Back</button></div>`);return $('#fbBack').onclick=firebaseSync}
+ const h=x.here,from=esc(x.from);
+ const what={open:`Opens it on this Mac as “${esc(x.showName)}”: it is saved into the shows folder and linked, so later syncs follow it${h.file?`. “${esc(h.file)}” is closed${h.unsaved?' (it has unsaved changes: you will be asked)':''}`:''}.`,
+  replace:`Replaces “${esc(h.file)}” on this Mac${h.version?`, now v${h.version},`:''} with v${x.version}.`,
+  merge:`“${esc(h.file)}” changed on this Mac too, so the two are merged item by item: ${x.merge?.theirs??0} change${x.merge?.theirs===1?'':'s'} from ${from}, ${x.merge?.mine??0} kept from this Mac${x.merge?.conflicts?`, <strong>${x.merge.conflicts} to choose</strong>`:''}. Push afterwards to send the result.`,
+  nothing:`This Mac already has v${x.version}. There is nothing newer to take in.${h.changedHere?' The changes made here are not in the cloud yet: push to send them.':''}`}[x.action]??'';
+ dialog(x.action==='nothing'?'Already in step':`Take in “${x.showName}” v${x.version}`,`<div class="fb-card wide"><span class="fb-side">In the cloud</span><strong>v${x.version} · ${esc(x.showName)}</strong><small>Pushed from ${from} · ${esc(when(x.createdAt))}</small><small>${esc(fbCounts(x.counts))}${x.media?` · ${x.media} media file${x.media===1?'':'s'}${x.megabytes?`, ${x.megabytes} MB`:''}`:''}</small></div>
+  <div class="fb-card wide"><span class="fb-side">This Mac</span><strong>${h.file?`“${esc(h.file)}”`:'No show file open'}</strong><small>${h.linked?(h.version?`Has v${h.version}${h.syncedAt?`, synced ${esc(when(h.syncedAt))}`:''}`:'Linked'):'Has never taken in this show'}${h.changedHere?' · changed here since':''}</small></div>
+  <p>${what}</p>${x.armed&&x.action!=='nothing'?fbNote('warn','Output is armed: the new look would go live. You will be asked first.'):''}${x.locked&&x.action!=='nothing'?fbNote('warn','The performance lock is on: you will be asked to unlock it.'):''}
+  ${x.action==='nothing'?'':'<p class="hint">This Mac\'s network settings stay. A copy of the current show is kept in Settings → Show versions.</p>'}
+  <div class="dialog-actions"><button class="ghost-button" id="fbBack">Back</button>${x.action==='nothing'?`${h.changedHere?'<button class="chip-button" id="fbReviewPush"><span data-icon="cloud"></span>Push this version</button>':''}<button class="primary" id="fbReviewClose">Done</button>`:`<button class="primary" id="fbTake"><span data-icon="cloud"></span>Take v${x.version}</button>`}</div>`);
+ $('#fbBack').onclick=()=>firebaseSync();if($('#fbReviewClose'))$('#fbReviewClose').onclick=()=>$('#dialog').close();if($('#fbReviewPush'))$('#fbReviewPush').onclick=()=>fbPush();
+ if($('#fbTake'))$('#fbTake').onclick=e=>{const b=e.currentTarget;b.disabled=true;setText(b,`Taking v${x.version}…`);
+  command('firebase.pull',{showId:x.showId,expect:x.version}).then(fbAfterPull,err=>{if(err?.message&&/moved on/.test(err.message))return fbReview(showId);if($('#fbTake')){$('#fbTake').disabled=false;setText($('#fbTake'),`Take v${x.version}`)}})};
 }
 const fbPull=(args={})=>command('firebase.pull',args).then(fbAfterPull,()=>{});
-const fbPush=()=>command('firebase.push').then(r=>{if(!r)return;if(r.did==='nothing')return toast(`Already in the cloud as v${r.version}.`);toast(`Pushed v${r.version}${r.uploaded?` · ${r.uploaded} media file${r.uploaded===1?'':'s'} uploaded`:''}${r.missing?.length?` · ${r.missing.length} media file${r.missing.length===1?'':'s'} missing here`:''}${r.tidyError?` · old versions not tidied: ${r.tidyError}`:''}.`)},()=>{});
+const fbPush=()=>{if($('#dialog').open){const b=$('#dialogBody').querySelector('#fbSyncPush,#fbDonePush,#fbReviewPush,#fbPush');if(b){b.disabled=true;setText(b,'Pushing…')}}
+ return command('firebase.push').then(r=>{if(!r)return;if(r.did==='nothing'){toast(`Already in the cloud as v${r.version}.`);return setTimeout(()=>fbDone('Already in step',`The cloud already has this show as v${r.version}. Nothing to push.`),0)}
+  const text=`Pushed v${r.version}. The cloud now has v${r.version} of “${runtime.showFile?.name??'the show'}”${r.uploaded?`, ${r.uploaded} media file${r.uploaded===1?'':'s'} uploaded`:''}.${r.missing?.length?` ${r.missing.length} media file${r.missing.length===1?' is':'s are'} missing on this Mac.`:''}${r.tidyError?` Old versions were not tidied: ${r.tidyError}`:''}`;
+  toast(text);setTimeout(()=>fbDone('Pushed',text,{ok:!r.missing?.length&&!r.tidyError}),0)},()=>{if($('#dialog').open)$('#dialogBody').querySelectorAll('button:disabled').forEach(b=>{if(/Pushing/.test(b.textContent)){b.disabled=false;setText(b,'Push this version')}})});};
 async function firebaseVersions(){
  let st;try{st=await command('firebase.versions')}catch{return}
  const counts=c=>[c.cues!=null?`${c.cues} cues`:'',c.fixtures!=null?`${c.fixtures} fixtures`:'',c.media?`${c.media} media`:''].filter(Boolean).join(' · ');
@@ -1533,7 +1584,7 @@ async function firebaseVersions(){
 async function firebaseShows(){
  let st;try{st=await command('firebase.status',{shows:true})}catch{return}
  dialog('Open a show from the cloud',`<div class="pool-list file-list">${(st.shows??[]).map(s=>`<button class="pool-row file-row" data-fb-open="${esc(s.showId)}"><span class="pill-icon" data-icon="cloud"></span><span class="file-main"><strong>${esc(s.showName)} v${s.version}${s.linkedTo?` <em>${esc(s.linkedTo)} here</em>`:''}</strong><small>Pushed on ${esc(s.from)}</small></span><small>${esc(when(s.createdAt))}</small></button>`).join('')||'<p class="hint">No StageLight shows in the cloud yet. Push one from the other computer first.</p>'}</div><p class="hint">Opening saves it into this Mac's shows folder under its name and links it, so later pulls and pushes follow it. This Mac's network settings stay.</p>`);
- $$('[data-fb-open]').forEach(b=>b.onclick=()=>{$('#dialog').close();fbPull({showId:b.dataset.fbOpen})});
+ $$('[data-fb-open]').forEach(b=>b.onclick=()=>fbReview(b.dataset.fbOpen));
 }
 async function drawFirebase(){
  const el=$('#firebaseBody');if(!el)return;let st;try{st=await command('firebase.status')}catch{return}
@@ -1549,10 +1600,12 @@ async function drawFirebase(){
  const saveKeys=()=>{const cfg=$('#fbConfig')?.value.trim(),emu=$('#fbEmulator')?.value.trim()??'';const args={emulator:emu,...(cfg?{config:cfg}:{})};if(!cfg&&st.state==='not-set-up')return toast('Paste the web app config first.');quiet(command('firebase.configure',args).then(drawFirebase))};
  if($('#fbConfigSave'))$('#fbConfigSave').onclick=saveKeys;
  if($('#fbLogin'))$('#fbLogin').onclick=()=>{const email=$('#fbEmail').value.trim(),password=$('#fbPassword').value;if(!email||!password)return toast('Enter the show account\'s email and password.');quiet(command('firebase.login',{email,password}).then(()=>{toast('Signed in to Firebase.');drawFirebase()}))};
+// After a pull: the desk forgets what pointed into the old show, then says plainly what this Mac now has. The pop-up comes
+// up on the next turn, after any dialog that started the pull (Restore's confirm, the armed/unsaved way out) has closed.
  if($('#fbForget'))$('#fbForget').onclick=()=>confirmDialog('Forget the Firebase keys?','This Mac signs out and forgets the project. Versions stay in the cloud.','Forget',()=>command('firebase.configure',{forget:true}).then(firebaseSettings));
  if($('#fbLogout'))$('#fbLogout').onclick=()=>confirmDialog('Sign out of Firebase?','Versions stay in the cloud. Sign in again to push or pull.','Sign out',()=>command('firebase.logout').then(firebaseSettings));
  if($('#fbPush'))$('#fbPush').onclick=fbPush;
- if($('#fbPull'))$('#fbPull').onclick=()=>fbPull();
+ if($('#fbPull'))$('#fbPull').onclick=()=>fbReview();
  if($('#fbVersions'))$('#fbVersions').onclick=firebaseVersions;
  if($('#fbOpen'))$('#fbOpen').onclick=firebaseShows;
 }
@@ -1873,7 +1926,7 @@ $('#tapButton').oncontextmenu=e=>{e.preventDefault();const live=!!runtime?.tempo
 $$('[data-tempo]').forEach(b=>b.onclick=()=>quiet(command(b.dataset.tempo==='reset'?'tempo.set':'tempo.scale',b.dataset.tempo==='reset'?{}:{factor:b.dataset.tempo==='half'?.5:2})));
 $('#groupPills').addEventListener('wheel',e=>{const el=e.currentTarget;if(Math.abs(e.deltaY)>Math.abs(e.deltaX)&&el.scrollWidth>el.clientWidth){el.scrollLeft+=e.deltaY;e.preventDefault()}},{passive:false});
 $('#pillToggle').onclick=()=>{drawerOpen=!drawerOpen;store.set('pillDrawer',drawerOpen?'open':'closed');applyDrawer()};
-$('#cloudButton').onclick=()=>cloudSync();$('#firebaseButton').onclick=()=>firebaseSettings();$('#cloudHintGo').onclick=()=>cloudSync();$('#cloudHintClose').onclick=()=>{const c=runtime?.cloud;cloudHintDismissed=(c?.newer?.modified??'')+c?.state;$('#cloudHint').hidden=true};
+$('#cloudButton').onclick=()=>cloudSync();$('#firebaseButton').onclick=()=>firebaseSync();$('#cloudHintGo').onclick=()=>cloudSync();$('#cloudHintClose').onclick=()=>{const c=runtime?.cloud;cloudHintDismissed=(c?.newer?.modified??'')+c?.state;$('#cloudHint').hidden=true};
 $('#outputButton').onclick=armDialog;$('#outputHintArm').onclick=armDialog;$('#outputHintClose').onclick=()=>{outputHintDismissed=true;$('#outputHint').hidden=true};
 $('#menuButton').onclick=e=>{e.stopPropagation();const open=$('#menu').hidden;$('#menu').hidden=!open;$('#menuButton').setAttribute('aria-expanded',String(open))};
 document.addEventListener('click',e=>{if(!e.target.closest('#ctxMenu'))closeMenu();if(!$('#masterPop').hidden&&!e.target.closest('#masterPop,[data-master-edit]'))closeMasterPop();if(learning&&!e.target.closest('[data-master-key],#mpKey')){learning=null;drawMasters()}if(!$('#menu').hidden&&!e.target.closest('.menu-wrap')){$('#menu').hidden=true;$('#menuButton').setAttribute('aria-expanded','false')}});

@@ -1090,6 +1090,13 @@ body{grid-template-columns:minmax(0,1fr)}
 .cloud-conflict strong{font-size:13px;overflow-wrap:anywhere}.cloud-conflict small{grid-column:1/-1;color:var(--muted)}
 .cloud-changes{color:var(--muted);font-size:12px}.cloud-changes summary{cursor:pointer}.cloud-changes ul{margin:6px 0 0;padding-left:18px;max-height:160px;overflow:auto}
 .cloud-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}.cloud-row input{flex:1;min-width:160px}
+/* Firebase cloud pop-ups (firebaseSync, fbReview, fbDone): this Mac and the cloud side by side, and a clear result. */
+.fb-cards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}
+.fb-card{display:flex;flex-direction:column;gap:3px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--card2)}.fb-card.wide{margin:10px 0}
+.fb-card strong{font-size:15px}.fb-card small{color:var(--muted)}.fb-side{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}.fb-changed{color:var(--warm)!important}
+.fb-state{margin:6px 0;font-size:13px;color:var(--muted)}.fb-state.ok strong{color:#7fd3dc}.fb-state.newer strong,.fb-state.attention strong{color:var(--warm)}
+.fb-note{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:10px;margin:8px 0}.fb-note .i{width:20px;height:20px;flex:none}
+.fb-note.ok{background:rgba(80,200,140,.12);border:1px solid rgba(80,200,140,.45)}.fb-note.ok .i{color:#5fd39a}.fb-note.warn{background:rgba(255,170,60,.1);border:1px solid var(--warm)}.fb-note.warn .i{color:var(--warm)}
 #fbConfig{min-height:96px}
 /* Show network (StageNet, docs/STAGENET.md) */
 .stagenet-peer{align-items:flex-start}.stagenet-peer .stagenet-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}
