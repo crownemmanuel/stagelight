@@ -1,6 +1,6 @@
 [package]
 name = "stagelight"
-version = "0.9.8"
+version = "0.9.9"
 description = "StageLight: lighting engine, operator desk and 3D stage preview"
 authors = ["Salvation Productions"]
 license = ""
