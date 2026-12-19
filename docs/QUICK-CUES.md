@@ -66,6 +66,10 @@ Read it back in `midi.status` `profile.pads` and `quick.status` `pads`. The desk
 
 In quick mode a pad shows its quick cue's colour: dim when off, full when on, pulsing while a flash is held. This is the same LED logic as the masters (`Midi.wanted`). The faders, track buttons and the other buttons still work on the masters.
 
+## Stream Deck
+
+With the Stream Deck module on, key N of an Elgato Stream Deck is the quick cue on pad N, named and coloured, by itself (docs/STREAM-DECK.md).
+
 ## Tests
 
 `tests/quick-cues.test.mjs` covers:

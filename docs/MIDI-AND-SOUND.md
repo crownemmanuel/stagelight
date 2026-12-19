@@ -162,3 +162,37 @@ Behaviour:
 - **Master colours.** With no control selected, the side panel shows the current fader bank's eight masters as numbered chips. Pick one and choose a swatch: every swatch is a colour the pads show exactly, and the rainbow swatch takes any colour (the pad shows the nearest). Selecting a pad, track or clip-stop control that fires a master shows that master's swatches too. This is `masters.assign {color}` (`clearColor: true` goes back to the automatic colour), the same as *Pad colour* in the master's ⚙.
 - **Masters on the desk (2026-10-30).** Two profile settings, also in Settings → Modules → MIDI: **track numbers 1–8 instead of keys**, and **pad colours** on the masters under the stage. Each is *Auto* (default: only while the APC40 is connected), *On* or *Off* (`lights_controller_save {deskNumbers, deskColors}`). Numbers repeat per fader bank of eight (master 9 is 1 of bank 2), matching the numbered track buttons. Keyboard keys still work and are named in the tooltip. The desk shows the colour the pad shows: `public/pad-colors.js` holds the palette and the colour rule for both the engine and the desk. `lights_midi_status` reads back the settings (`profile`) and every master's colour and pad colour (`masterColors`).
 - **Saving.** Changes are stored in the show (`show.controllers`) through `lights_controller_save`; `lights_controller_reset` and `lights_controller_test` do the rest. `lights_midi_status` lists the ports, controls, current LEDs and the last input.
+
+### Fixed fixture knobs and color buttons
+
+In the APC40 editor choose Fixed fixture · intensity for a knob or fader and enter one fixture ID. It picks up the current intensity when crossed. Cycle fixture colors takes comma-separated fixture IDs and ordered hex colors. Leave hardware toggle off for momentary buttons. Enable it only when successive presses alternate note-on and note-off with no release message. Both actions use the programmer independently of selection.
+
+The audience MH7 example below is an argument to `lights_controller_save` after the updated engine is running. It merges only these three bindings. Device knobs 1 and 2 send channel 1 CC 16 and 17. MASTER sent note 80 on press and note-off on release, so only note-on advances.
+
+```json
+{"id":"apc40mk2","map":{"device-1":{"do":"fixture.intensity","ids":["3101"]},"device-2":{"do":"fixture.intensity","ids":["3102"]},"master":{"do":"fixture.colors","ids":["3101","3102"],"colors":["#ffffff","#70bfff","#ff8000","#ff0000","#00ffff","#00ff00"],"toggle":false}}}
+```
+
+The MH7 profile resolves those colors to open white (0), light blue (63), orange (85), red (12), cyan (96, closest to teal), and green (33). The next press wraps to white. These are profile swatches, with no physical color check. `lights_midi_status` returns the saved bindings in profile.map and transient progress in cycles (color, zero-based next, error). Restarting MIDI starts the sequence over. `lights_controller_test` acts on the programmer and can affect live output.
+
+Restore the previous three actions with `lights_controller_save` using this argument.
+
+```json
+{"id":"apc40mk2","map":{"device-1":{"do":"selection.intensity"},"device-2":{"do":"selection.pan"},"master":{"do":"clear"}}}
+```
+
+### View Controller
+
+Use **View Controller** in the top toolbar in Full or Simple view. Choose APC40 mkII or Joystick. Hover, focus or tap any control for its full assignment. A dash marks an unassigned control or one without a target. On the APC, amber corners indicate a Shift assignment. Choose Shift to inspect that layer. Viewing never tests the controls.
+
+On the APC40 mkII hold **Bank** (the single button below Shift, MIDI note 103, `bank-lock`) for the APC map. Hold **Shift** (note 98) before Bank for the Extreme 3D Pro map. The map is chosen when Bank goes down. Releasing Shift first keeps that map until Bank comes up. Release Bank to return to the prior desk or open map. The Bank arrows still change the fader bank. Old bindings on reserved keys stay saved but cannot run. A lost release times out after 15 seconds. A controller disconnect or helper shutdown clears both keys. Escape dismisses the viewer.
+
+MCP `lights_modules_status` (engine `modules.status`) with `{"viewer":true}` adds `viewer` even with the modules disabled. It reports the zero-based fader bank, pad mode, held map (`apc`, `joystick` or null), APC geometry on a 112 × 74 board and the joystick controls by physical ID. Each control gives its normal assignment and any Shift override. The desk follows `runtime.controller.viewer` while MIDI is connected. The toolbar choice stays local and the hold is never saved.
+
+### Palette intensity
+
+Choose Palette · intensity in the APC40 editor, then select a palette and a target. In `lights_controller_save` use an action such as `{"do":"palette.intensity","palette":"hog-cto","group":"altar-front-lights"}`. Omitting group follows the desk selection. The knob or fader picks up the first fixture’s intensity. Moving another palette control for the same target requires pickup again. The last control to take over sets brightness. On fixtures with manual color overrides, the color stays until cleared. Other fixtures take the knob’s palette, so alternating CTO and CTB still switches color. Fixed spot controls always change brightness alone. This uses `lights_palette_apply` with `keepManualColor:true` and `intensity` from 0 to 1, including the palette's per-profile values. Inspect assignments with `lights_midi_status` and results with `lights_status` using frames and fixture IDs.
+
+The APC map displays each assignment’s optional `label` (1–40 characters) saved via `lights_controller_save`. The original target remains in the details. For fixed and palette intensity, Match brightness first defaults on. Set `pickup:false` for immediate response on the first movement, which may jump to the physical knob level. Read `lights_midi_status` → `levels[control]` for the last normalized input value, target at that event and whether the control engaged. `lights_modules_status` with `viewer:true` includes the pickup target in control details when waiting.
+
+For the Salvation show, the viewer and `lights_modules_status` with `viewer:true` use short captions on the six mapped device knobs. Spot Left and Spot Right follow 3101 and 3102. Front and Face follow the altar-front-lights and face-lights groups, with CTO or CTB taken from the bound Hog palette. Saved control labels take precedence. The original target remains in the control detail.

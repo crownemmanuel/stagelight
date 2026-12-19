@@ -1,8 +1,9 @@
+import {controllerMaps} from './controllers/maps.mjs';
 import {mediaClock,syncStatus,trackRun} from './timecode.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {performance} from 'node:perf_hooks';
-import {defaults,migrate,syncGroups,zoneFixtures,fixtureIndex,EFFECTS,PROFILE_DEFS,EFFECT_PRESETS,BUILTIN_MEDIA,ATTRIBUTE_FAMILIES} from './model.mjs';
+import {defaults,migrate,syncGroups,normalizePageGroups,pageRows,zoneFixtures,fixtureIndex,EFFECTS,PROFILE_DEFS,EFFECT_PRESETS,BUILTIN_MEDIA,ATTRIBUTE_FAMILIES} from './model.mjs';
 import {LOOK_PROTOCOL,measure,lookSnap,lookDiffers,CHANGE,STILL} from './look.mjs';
 import crypto from 'node:crypto';
 import {ICONS} from '../public/icons.js';
@@ -28,6 +29,15 @@ import {remoteRefusal} from './remote.mjs';
 import {STAGENET_COMMANDS} from './stagenet.mjs';
 import {ManualTakeover,describeCommand} from './takeover.mjs';
 const copy=x=>structuredClone(x);
+// Only colors supplied by intensity controls may be replaced by another such control.
+// Track programmer entries by identity so clearing a fixture also forgets its source.
+const levelColors=new WeakSet();
+const hasColor=v=>v&&ATTRIBUTE_FAMILIES.color.some(k=>v[k]!==undefined);
+function copyProgrammer(buffer){
+ const out=copy(buffer);
+ for(const [id,entry] of Object.entries(buffer))if(levelColors.has(entry))levelColors.add(out[id]);
+ return out;
+}
 // Show in Finder: select the file, or open the folder. Never waits on Finder.
 // help.open: only https pages and the desk's own guides, opened with macOS `open` (never a file or another scheme).
 export const helpUrl=raw=>{let u;try{u=new URL(raw)}catch{throw Error('Not a web address: '+raw)}
@@ -74,7 +84,18 @@ const darkFrame=f=>f.fog||f.fan?{...f,intensity:0,fog:0,...(f.fan!==undefined?{f
 const toFront=(list,id)=>{const i=list.findIndex(x=>x.id===id);if(i>0)list.unshift(...list.splice(i,1))};
 // A GO into a marked entry: fixtures dark in the outgoing look take the new colour, position and beam at once and only
 // their intensity fades, so a wheel, gobo or pan never crossfades in view (blendState otherwise steps gobos at the midpoint).
-function blendMarked(from,to,k){const byId=new Map(from.map(s=>[s.id,s]));return to.map(s=>{const a=byId.get(s.id);return blendState(a&&a.intensity<=1e-4?{...s,intensity:a.intensity}:a,s,Math.max(0,Math.min(1,k)))})}
+function blendMarked(from,to,k,held){
+ const byId=new Map(from.map(s=>[s.id,s]));
+ return to.map(s=>{
+  const a=byId.get(s.id),pose=held.get(s.id);
+  // Keep the last actual aim, even if the outgoing cue continues an orbit. Once the
+  // incoming look lights up, never latch a later off beat of its chase.
+  if(s.intensity>0)held.delete(s.id);
+  const st=blendState(a&&a.intensity<=1e-4?{...s,intensity:a.intensity}:a,s,Math.max(0,Math.min(1,k)));
+  if(pose&&s.intensity===0){st.pan=pose.pan;st.tilt=pose.tilt}
+  return st;
+ })
+}
 function partKeys(show,cue){const c=partCache.get(cue);if(c?.groups===show.groups)return c.v;const fam=[...new Set(cue.only.flatMap(f=>ATTRIBUTE_FAMILIES[f]??[]))],famSet=new Set(fam),look=new Map();
  for(const e of cue.look??[]){const ks=Object.keys(e.values).filter(k=>famSet.has(k));if(e.values.color!==undefined&&e.values.colorWheel===undefined&&famSet.has('colorWheel'))ks.push('colorWheel','colorWheel2');if(ks.length)look.set(e.id,new Set([...(look.get(e.id)??[]),...ks]))}
  // Track fixtures take the cue's parts only while one of their tracks is running, so a wave leaves the waiting ones to the look.
@@ -140,7 +161,7 @@ export class Engine{
   let t=this.elapsed();let cue=this.playback?.cue;
   if(cue&&t>=cue.duration){if(cue.loop)t%=cue.duration;else if(cue.hold)t=cue.duration-1e-6;else{if(!this.scene)this.held=copy(this.frames).map(darkFrame);else if(!this.layers.length)this.toFloor(this.sceneFade(),copy(this.raw??this.frames));this.log(`Cue complete · ${cue.name}`+(this.layers.length?'; the cue underneath takes over':this.scene?`; back to scene ${this.scene.name}`:'; intensity zero, final positions held.'));this.playback=this.layers.pop()??null;if(!this.playback)this.stack=null;cue=this.playback?.cue??null;this.mods?.changed();t=cue?this.sourceTime(this.playback):0}}
   let base=cue?this.composite(this.playback,this.layers):this.held?copy(this.heldLook()):this.floor();
-  if(this.transition){const tr=this.transition,k=Math.min(1,(tr.frozen??(now-tr.start))/Math.max(.001,tr.duration));const from=tr.from.cue?this.composite(tr.from,tr.from.layers??[]):tr.from.frames;base=tr.mark?blendMarked(from,base,k):blend(from,base,k);if(k>=1)this.transition=null}
+  if(this.transition){const tr=this.transition,k=Math.min(1,(tr.frozen??(now-tr.start))/Math.max(.001,tr.duration));const from=tr.from.cue?this.composite(tr.from,tr.from.layers??[]):tr.from.frames;base=tr.mark?blendMarked(from,base,k,tr.mark):blend(from,base,k);if(k>=1)this.transition=null}
   this.raw=base;let states=this.applyFx(applyOverrides(this.show,base,this.overrides),this.fx,now);
   // A release blends from captured frames to what is programmed now. Manual fades (fadeFrom) give a fixture its own clock in
   // r.own, so one fixture's change never restarts another's fade.
@@ -494,7 +515,11 @@ export class Engine{
   // Release other pages (entry.releaseOthers, else page.releaseOthers): cues running from any other page fade out with this GO,
   // so a new section never inherits an old page's looks or effects. Library and master cues (no page) and held flashes stay.
   if(mode!=='seek'&&(entry.releaseOthers??page.releaseOthers))for(const r of this.running().filter(r=>r.page&&r.page!==page.id&&!this.flashes.has(r.master)))this.releaseCue(r,fade??entry.fade,true);
-  this.startCue(cue,{fade:fade??entry.fade});if(entry.mark&&this.transition)this.transition.mark=true;this.playback.page=page.id;this.playback.entry=entry.id;this.stack={page:page.id,entry:entry.id,index};
+  this.startCue(cue,{fade:fade??entry.fade});if(entry.mark&&this.transition){
+   // Scoped to this fade, including its zero frame. A new GO replaces it without a timer.
+   this.transition.mark=new Map((this.raw??this.frames).filter(st=>st.intensity>0&&this.playback.controls.has(st.id)).map(st=>[st.id,{pan:st.pan,tilt:st.tilt}]));
+  }
+  this.playback.page=page.id;this.playback.entry=entry.id;this.stack={page:page.id,entry:entry.id,index};
   if(mode!=='seek'&&(mode!=='clock'||!this.mediaSync.sent.has(entry.id)))this.fireSends(page,entry,index,cue,fade??entry.fade);this.live.schedule(()=>this.liveSnapshot());
  }
  // Every GO (UI, MCP, OSC, auto-follow) tells announce targets and runs the entry's sends. Never blocks: the server's sendHook is async.
@@ -644,10 +669,13 @@ export class Engine{
   // show clock (beat-locked to a song) instead of each adding up to a frame of lag. Longer stalls are not caught up.
   if(late<.5){this.playback.started-=late/(this.playback.rate??1);if(this.transition)this.transition.start-=late/(run.rate??1)}
  }
+ // The page GO continues into past this page's last cue: the next page of a flowing page group that has cues (docs/PAGE-GROUPS.md).
+ flowNext(page){if(!page.group||!(this.show.pageGroups??[]).find(g=>g.id===page.group)?.flow)return null;const pages=this.show.pages;
+  for(let i=pages.indexOf(page)+1;i<pages.length&&pages[i].group===page.group;i++)if(pages[i].cues.length)return pages[i];return null}
  stackStatus(){
-  const page=this.activePage();if(!page)return null;const i=this.stackIndex(page),entry=page.cues[i],next=page.cues[i+1];
+  const page=this.activePage();if(!page)return null;const i=this.stackIndex(page),entry=page.cues[i],next=page.cues[i+1];let flow;
   const wait=entry&&this.playback?entry.wait??this.playback.cue.duration:null;
-  return {page:page.id,pageName:page.name,entry:entry?.id??null,index:i,count:page.cues.length,next:next?{entry:next.id,cue:next.cue,...(next.mark?{mark:true,marked:this.markCount??0}:{})}:null,follow:entry?.follow==='auto'&&next&&wait!==null?{wait,remaining:Math.max(0,wait-this.elapsed())}:null};
+  return {page:page.id,pageName:page.name,entry:entry?.id??null,index:i,count:page.cues.length,next:next?{entry:next.id,cue:next.cue,...(next.mark?{mark:true,marked:this.markCount??0}:{})}:(flow=this.flowNext(page))?{entry:flow.cues[0].id,cue:flow.cues[0].cue,page:flow.id,pageName:flow.name}:null,follow:entry?.follow==='auto'&&next&&wait!==null?{wait,remaining:Math.max(0,wait-this.elapsed())}:null};
  }
  addMedia(file,name,{move=false}={}){
   if(!this.dir)throw Error('Media needs a data folder');
@@ -700,7 +728,7 @@ export class Engine{
    live:{output:{armed:out.armed,failing:!!out.failing,target:s.settings.target},locked:this.locked,blackout:this.blackout,master:this.master,tempo:this.tempo.bpm,lit,scene:r.scene,running:r.running,stack:r.stack&&{page:r.stack.page,entry:r.stack.entry,index:r.stack.index,next:r.stack.next},selection:{group:this.selection.group,ids:this.selection.ids.length>40?`${this.selection.ids.length} fixtures`:this.selection.ids},programmer:{fixtures:Object.keys(this.overrides),effects:this.fx.map(x=>({id:x.id,name:x.name,effect:x.effect,layer:x.layer,fixtures:x.fixtures.length}))},blind:this.blind,highlight:this.highlight,parked:r.parked,kills:r.kills,effectErrors:r.effectErrors,engineError:r.engineError},
    fixtures:{total:s.fixtures.length,enabled:s.fixtures.filter(f=>f.enabled).length,unverified:s.fixtures.filter(f=>f.enabled&&!f.verified).map(f=>f.id),types:[...profiles.values()]},
    groups:s.groups.map(g=>({id:g.id,name:g.name,...(g.children?.length?{children:g.children,count:g.fixtures.length}:g.fixtures.length>16?{count:g.fixtures.length,first:g.fixtures[0],last:g.fixtures.at(-1)}:{fixtures:g.fixtures}),types:[...new Set(g.fixtures.map(id=>index.get(id)?.profile))]})),
-   cues:s.cues.map(cue),pages:s.pages.map(p=>({id:p.id,name:p.name,cues:p.cues.map(e=>({entry:e.id,cue:e.cue,...(e.label?{label:e.label}:{}),fade:e.fade,...(e.mark?{mark:true}:{}),...(e.follow==='auto'?{follow:'auto',...(e.wait!==undefined?{wait:e.wait}:{})}:{})}))})),
+   cues:s.cues.map(cue),...(s.pageGroups?{pageGroups:s.pageGroups.map(g=>({id:g.id,name:g.name,...(g.flow?{flow:true}:{}),pages:s.pages.filter(p=>p.group===g.id).map(p=>p.id)}))}:{}),pages:s.pages.map(p=>({id:p.id,name:p.name,...(p.group?{group:p.group}:{}),cues:p.cues.map(e=>({entry:e.id,cue:e.cue,...(e.label?{label:e.label}:{}),fade:e.fade,...(e.mark?{mark:true}:{}),...(e.follow==='auto'?{follow:'auto',...(e.wait!==undefined?{wait:e.wait}:{})}:{})}))})),
    scenes:s.scenes.map(x=>({id:x.id,name:x.name,fixtures:x.look.length})),
    masters:s.masters.slots.map((m,i)=>({slot:m.id,number:i+1,m})).filter(x=>x.m.cue).map(({slot,number,m})=>({slot,number,...(m.key?{key:m.key}:{}),cue:m.cue,action:m.action,...(m.label?{label:m.label}:{}),...(m.priority?{priority:true}:{}),...(m.sound?{sound:{mode:m.sound.mode??'hit',on:m.sound.enabled!==false}}:{}),...(this.levels.has(m.id)?{level:this.levels.get(m.id)}:{})})),
    effects:{builtIn:Object.keys(EFFECT_PRESETS),custom:s.presets.map(p=>({id:p.id,name:p.name,effect:p.effect,layer:p.layer??EFFECTS[p.effect].layer,...(p.effect==='code'?{args:p.params.args??{}}:{})}))},
@@ -719,7 +747,7 @@ export class Engine{
    effects:Object.fromEntries(Object.entries(EFFECTS).map(([k,v])=>[k,{name:v.name,layer:v.layer??null,description:v.description}])),
    presets:Object.entries(this.allPresets()).map(([id,p])=>({id,name:p.name,effect:p.effect,category:p.category,custom:p.custom})),
    cues:s.cues.map(c=>({id:c.id,name:c.name,duration:c.duration,loop:c.loop,...(c.hold?{hold:true}:{}),...(c.bpm?{bpm:c.bpm}:{}),tracks:c.tracks.length,effects:[...new Set(c.tracks.map(t=>t.effect))],groups:[...new Set(c.tracks.map(t=>t.group).filter(Boolean))],look:c.look?.length??0})),
-   pages:s.pages.map(p=>({id:p.id,name:p.name,cues:p.cues.map(e=>({id:e.id,cue:e.cue,...(e.label?{label:e.label}:{}),fade:e.fade,follow:e.follow,...(e.mark?{mark:true}:{})}))})),
+   ...(s.pageGroups?{pageGroups:s.pageGroups.map(g=>({id:g.id,name:g.name,...(g.flow?{flow:true}:{}),pages:s.pages.filter(p=>p.group===g.id).map(p=>p.id)}))}:{}),pages:s.pages.map(p=>({id:p.id,name:p.name,...(p.group?{group:p.group}:{}),cues:p.cues.map(e=>({id:e.id,cue:e.cue,...(e.label?{label:e.label}:{}),fade:e.fade,follow:e.follow,...(e.mark?{mark:true}:{})}))})),
    scenes:(s.scenes??[]).map(x=>({id:x.id,name:x.name,fixtures:x.look.length})),
    masters:{assigned:(s.masters?.slots??[]).map((m,i)=>({n:i+1,id:m.id,key:m.key??null,cue:m.cue??null,action:m.action,label:m.label??null})).filter(m=>m.cue),slots:s.masters?.slots?.length??0},
    live:{armed:!!this.output.armed,master:this.master,blackout:this.blackout,blind:!!this.blind,highlight:this.highlight,locked:this.locked,scene:this.scene?{id:this.scene.id,name:this.scene.name}:null,running:this.runningStatus(),fx:this.fx.map(f=>this.fxSummary(f)),selection:{group:this.selection.group,count:this.selection.ids.length},tempo:this.tempo.bpm,lit:this.frames.filter(f=>f.intensity>.01).length}};
@@ -747,7 +775,7 @@ export class Engine{
  // Opening and importing replace the whole show; this Mac's network settings stay and the old show is kept as a version.
  replaceShow(raw,reason){const next=migrate(copy(raw));next.settings=copy(this.show.settings);validateShow(next);if(this.dir&&reason==='before-import')writeAtomic(path.join(this.dir,'show-before-import-'+Date.now()+'.json'),JSON.stringify(this.show,null,2));this.versions.snapshot(this.show,reason);this.resetLive();this.update(s=>{for(const k of Object.keys(s))delete s[k];Object.assign(s,next)});this.undoShow=null}
  // The show object is replaced, never changed in place, so the one before an edit is kept by reference for show.undo.
- update(fn){const next=copy(this.show),prev=this.show;fn(next);if(next.groups?.some(g=>g.children))syncGroups(next);validateShow(next);this.show=next;this.unlinkMasters();this.revision++;this.undoShow={show:prev,revision:this.revision,label:this.editing??'edit'};this.save();this.versions.edited(this.show)}
+ update(fn){const next=copy(this.show),prev=this.show;fn(next);if(next.groups?.some(g=>g.children))syncGroups(next);normalizePageGroups(next);validateShow(next);this.show=next;this.unlinkMasters();this.revision++;this.undoShow={show:prev,revision:this.revision,label:this.editing??'edit'};this.save();this.versions.edited(this.show)}
  appendEntry(s,pageId,cue,fade=2,after){const page=s.pages.find(p=>p.id===pageId);if(!page)throw Error('Unknown page');const id=shortId('entry'),at=after?page.cues.findIndex(e=>e.id===after):-1;page.cues.splice(at<0?page.cues.length:at+1,0,{id,cue,fade,follow:'manual'});return id}
  // What is seen right now (blind view while blind), with master removed, as look entries. Highlight is never recorded.
  // Cues record only what they light or what was changed (docs/MASTERS-AND-SCENES.md): a fixture at zero that nobody touched
@@ -788,7 +816,7 @@ export class Engine{
  }
  // override.undo: the programmer (or the blind buffer) as it was before each change; a burst of changes is one step.
  pushUndo(){const now=this.clock(),top=this.undo.at(-1);if(top&&top.blind===this.blind&&now-top.at<.4){top.at=now;return}
-  this.undo.push({at:now,blind:this.blind,overrides:copy(this.blind?this.blindOverrides:this.overrides),fx:this.blind?null:this.fx.map(x=>({...x}))});if(this.undo.length>30)this.undo.shift()}
+  this.undo.push({at:now,blind:this.blind,overrides:copyProgrammer(this.blind?this.blindOverrides:this.overrides),fx:this.blind?null:this.fx.map(x=>({...x}))});if(this.undo.length>30)this.undo.shift()}
  undoProgrammer(fade=.3){
   const same=u=>JSON.stringify(u.overrides)===JSON.stringify(this.blind?this.blindOverrides:this.overrides)&&(u.fx===null||JSON.stringify(u.fx.map(x=>[x.id,x.fixtures]))===JSON.stringify(this.fx.map(x=>[x.id,x.fixtures])));
   let u=null;for(let i=this.undo.length-1;i>=0;i--){const x=this.undo[i];if(x.blind!==this.blind)continue;this.undo.splice(i,1);if(!same(x)){u=x;break}}
@@ -950,7 +978,7 @@ export class Engine{
   if(name.startsWith('plugin.'))return this.pluginCommand(name,args,lean);
   if(name.startsWith('firebase.')){const r=await this.firebase.command(name,args);return {ok:true,...r,...(['firebase.status','firebase.versions'].includes(name)||lean?{}:{runtime:this.runtime()})}}
   if(name==='help.open'){const u=helpUrl(args.url);(this.openHook??openBrowser)(u);return {opened:u}}
-  if(name==='show.versions')return {versions:this.versions.list()};if(name==='masters.status')return this.mastersReport();if(name==='quick.status')return this.quickReport();if(name==='show.files')return {folder:this.files.folder,current:this.showFileStatus(),files:this.files.list(args.query)};if(name==='show.check')return this.showCheck(args);if(name==='modules.status')return this.modulesStatus();if(name==='sound.inputs')return {inputs:this.show.audioInputs??[]};
+  if(name==='show.versions')return {versions:this.versions.list()};if(name==='masters.status')return this.mastersReport();if(name==='quick.status')return this.quickReport();if(name==='show.files')return {folder:this.files.folder,current:this.showFileStatus(),files:this.files.list(args.query)};if(name==='show.check')return this.showCheck(args);if(name==='modules.status')return args.viewer?{...this.modulesStatus(),viewer:controllerMaps(this.show,this.mods?.midi)}:this.modulesStatus();if(name==='sound.inputs')return {inputs:this.show.audioInputs??[]};
   if(['sound.status','midi.status'].includes(name)){const m=this.mods?.[name.split('.')[0]];if(!m)throw Error(this.moduleOff(name.split('.')[0]));return m.status()}
   if(name==='agent.hello'){const known=this.agents.get(args.session);this.agents.set(args.session,{session:args.session,client:args.client,version:args.version??'',connectedAt:known?.connectedAt??this.clock(),lastSeen:this.clock()});if(!known)this.log(`Agent connected · ${args.client}${args.version?' '+args.version:''}`);return {ok:true}}
   if(name==='status')return this.status(args);if(name==='overview')return this.overview();if(name==='visualizer.status')return this.visualizerStatus();if(name==='patch.report')return this.patchReport();if(name==='network.status')return this.networkStatus();if(name==='look.report')return this.lookReport(args);
@@ -1044,12 +1072,14 @@ export class Engine{
    case 'resume.dismiss':this.resume=null;this.live.write(this.liveSnapshot());break;
    case 'sound.inputs.set':this.update(s=>{const m=new Map(args.replace?[]:(s.audioInputs??[]).map(a=>[a.channel,a.name]));for(const a of args.inputs){const n=a.name.trim();if(n)m.set(a.channel,n);else m.delete(a.channel)}s.audioInputs=[...m].sort((a,b)=>a[0]-b[0]).map(([channel,name])=>({channel,name}))});break;
    // A device change is logged with both names, so a trigger that went deaf can be traced to the moment its input moved.
-   case 'modules.set':{const before=this.show.settings.modules?.sound?.device??null;this.update(s=>{const m=s.settings.modules??={};if(args.sound)m.sound={...m.sound,...args.sound};if(args.midi)m.midi={...m.midi,...args.midi};if(args.joystick)m.joystick={...m.joystick,...args.joystick}});const after=this.show.settings.modules?.sound?.device??null;if(after!==before)this.log(`Sound input device · ${before??'none'} → ${after??'none'}`);await this.syncModules();break}
+   case 'modules.set':{const before=this.show.settings.modules?.sound?.device??null;this.update(s=>{const m=s.settings.modules??={};if(args.sound)m.sound={...m.sound,...args.sound};if(args.midi)m.midi={...m.midi,...args.midi};if(args.joystick)m.joystick={...m.joystick,...args.joystick};if(args.streamdeck)m.streamdeck={...m.streamdeck,...args.streamdeck}});const after=this.show.settings.modules?.sound?.device??null;if(after!==before)this.log(`Sound input device · ${before??'none'} → ${after??'none'}`);await this.syncModules();break}
    // Re-import the module files from disk and restart the helper: sound triggers and the APC40 drop for about a second.
    case 'modules.reload':{if(!this.mods)throw Error('No module is on: nothing to reload');await this.mods.close();this.mods=null;this.modsVersion=(this.modsVersion??0)+1;await this.syncModules();
     this.log(`Modules reloaded from disk (version ${this.modsVersion}): sound triggers and the APC40 were away for a moment`);created={version:this.modsVersion};break}
    case 'sound.meter':case 'sound.test':case 'midi.test':case 'controller.test':{const which=name.startsWith('sound')?'sound':'midi',mod=this.mods?.[which];if(!mod)throw Error(this.moduleOff(which));created=await mod.command(name,args);break}
-   case 'controller.save':for(const [k,a] of Object.entries(args.map??{}))if(a.do==='select.group'&&a.group!=='all'&&!this.show.groups.some(g=>g.id===a.group))throw Error(`Unknown group ${a.group??'(none)'} for ${k}: give a group id from status show.groups, or all`);this.update(s=>{const list=s.controllers??=[];let c=list.find(x=>x.id===args.id);if(!c)list.push(c={id:args.id,model:args.model??'apc40mk2',map:{}});Object.assign(c.map,args.map??{});for(const k of ['name','deskNumbers','deskColors','pads'])if(args[k])c[k]=args[k]});this.mods?.changed(true);break;
+   case 'controller.save':
+    if(Object.keys(args.map??{}).some(k=>['bank-lock','shift-bank-lock','shift','shift-shift'].includes(k)))throw Error('Shift and Bank are reserved for controller maps and shifted controls');
+    for(const [k,a] of Object.entries(args.map??{}))if(a.do==='select.group'&&a.group!=='all'&&!this.show.groups.some(g=>g.id===a.group))throw Error(`Unknown group ${a.group??'(none)'} for ${k}: give a group id from status show.groups, or all`);this.update(s=>{const list=s.controllers??=[];let c=list.find(x=>x.id===args.id);if(!c)list.push(c={id:args.id,model:args.model??'apc40mk2',map:{}});Object.assign(c.map,args.map??{});for(const k of ['name','deskNumbers','deskColors','pads'])if(args[k])c[k]=args[k]});this.mods?.changed(true);break;
    case 'controller.reset':this.update(s=>{s.controllers=(s.controllers??[]).filter(c=>c.id!==args.id)});this.mods?.changed(true);break;
    case 'masters.key':{if(!args.clear&&!args.key)throw Error('Give a key, or clear:true');this.update(s=>setMasterKey(s,args.slot,args.clear?null:args.key,args.conflict));break}
    case 'masters.save':this.update(s=>{if(args.slots)s.masters.slots=args.slots;if(args.desk)s.masters.desk=args.desk});for(const id of [...this.flashes.keys()])if(!this.show.masters.slots.some(m=>m.id===id&&m.cue===this.flashes.get(id)))this.flashes.delete(id);for(const [id,cue] of [...this.bumps])if(!this.show.masters.slots.some(m=>m.id===id&&m.cue===cue))this.bumps.delete(id);break;
@@ -1076,7 +1106,9 @@ export class Engine{
     for(const id of args.ids){const c=PROFILE_DEFS[this.show.fixtures.find(f=>f.id===id).profile].lampControl;this.lampCommands.set(id,{action:args.action,until:c.hold?Infinity:this.clock()+(c.pulseSeconds??5),...(c.hold?{held:true}:{})})}
     this.log(`Fixture lamp ${args.action} requested · ${args.ids.join(', ')} · physical state unconfirmed`);break;
    }
-   case 'fixture.set':this.ensureIds(args.ids);for(const id of args.ids)validateWheelAttributes(this.show.fixtures.find(f=>f.id===id),args.values);for(const id of args.ids)if(this.show.fixtures.find(f=>f.id===id).profile==='beam200'&&args.values.prism>1)throw Error('200W Beam supports one 3-face prism (0 or 1).');for(const id of args.ids){if(this.show.fixtures.find(f=>f.id===id).profile==='beam7r'&&(args.values.prism>1||args.values.gobo>14))throw Error('7R supports one 8-face prism and static gobos 0–14');if(this.show.fixtures.find(f=>f.id===id).profile==='mh7'&&(args.values.prism===3||args.values.gobo>12))throw Error('MH7 supports one prism at a time and static gobos 0–12');}const buffer=this.blind?this.blindOverrides:this.overrides;for(const id of args.ids){const next={...(buffer[id]??{})};if(args.values.color!==undefined){delete next.colorWheel;delete next.colorWheel2;if(args.values.cct===undefined)delete next.cct;if(args.values.vcw===undefined)delete next.vcw;}buffer[id]={...next,...copy(args.values)}}this.fadeFrom(args.ids,args.fade??this.show.playback.manualFade??0);if(!this.blind)this.fading=null;break;
+   case 'fixture.set':this.ensureIds(args.ids);for(const id of args.ids)validateWheelAttributes(this.show.fixtures.find(f=>f.id===id),args.values);for(const id of args.ids)if(this.show.fixtures.find(f=>f.id===id).profile==='beam200'&&args.values.prism>1)throw Error('200W Beam supports one 3-face prism (0 or 1).');for(const id of args.ids){if(this.show.fixtures.find(f=>f.id===id).profile==='beam7r'&&(args.values.prism>1||args.values.gobo>14))throw Error('7R supports one 8-face prism and static gobos 0–14');if(this.show.fixtures.find(f=>f.id===id).profile==='mh7'&&(args.values.prism===3||args.values.gobo>12))throw Error('MH7 supports one prism at a time and static gobos 0–12');}const buffer=this.blind?this.blindOverrides:this.overrides;for(const id of args.ids){const next={...(buffer[id]??{})};if(args.values.color!==undefined){delete next.colorWheel;delete next.colorWheel2;if(args.values.cct===undefined)delete next.cct;if(args.values.vcw===undefined)delete next.vcw;}const entry={...next,...copy(args.values)};
+    if(levelColors.has(buffer[id])&&!hasColor(args.values))levelColors.add(entry);
+    buffer[id]=entry}this.fadeFrom(args.ids,args.fade??this.show.playback.manualFade??0);if(!this.blind)this.fading=null;break;
    case 'fixture.color.save':
    case 'fixture.colors.save':{
     let entries=name==='fixture.color.save'?[{id:args.id,value:args.value,...(args.secondary===undefined?{}:{secondary:args.secondary})}]:args.entries;
@@ -1128,17 +1160,21 @@ export class Engine{
    case 'fixture.patch':this.update(s=>this.upsert(s.fixtures,args.fixture));break;
    case 'group.save':{if(!args.fixtures&&!args.children)throw Error('Give fixtures, or children for a parent group');if(args.fixtures)this.ensureIds(args.fixtures);if(args.children)for(const c of args.children)if(!this.show.groups.some(g=>g.id===c))throw Error('Unknown group '+c);if(args.children&&!args.fixtures)args={...args,fixtures:[]};const old=this.show.groups.find(g=>g.id===args.id)?.color;this.update(s=>this.upsert(s.groups,{...args,...(args.color??old?{color:args.color??old}:{})}));break}
    case 'palette.save':if(new Set(args.profiles?.map(x=>x.profile)).size!==(args.profiles?.length??0))throw Error('A palette lists each profile once');this.update(s=>this.upsert(s.palettes,args));break;
-   case 'palette.apply':{const p=this.show.palettes.find(p=>p.id===args.id);if(!p)throw Error('Unknown palette');this.ensureIds(args.ids);const index=fixtureIndex(this.show),buffer=this.blind?this.blindOverrides:this.overrides,sets=new Map();
+   case 'palette.apply':{if(args.keepManualColor&&args.intensity===undefined)throw Error('keepManualColor requires intensity');const p=this.show.palettes.find(p=>p.id===args.id);if(!p)throw Error('Unknown palette');this.ensureIds(args.ids);const index=fixtureIndex(this.show),buffer=this.blind?this.blindOverrides:this.overrides,sets=new Map();
     for(const id of args.ids){const e=p.profiles?.find(x=>x.profile===index.get(id).profile)??p,ov=buffer[id],emit=e.white!==undefined||e.amber!==undefined||e.mint!==undefined;
      // Rêve E-3: a palette's own colour temperature byte. Without one, fixture.set's colour clears any earlier one, so the mix shows.
      const t=e.cct??p.cct,cct=index.get(id).profile==='reveE3'&&t!==undefined?{cct:t}:{};
-     const values={...cct,color:e.color,...(e.color.toLowerCase()==='#ffffff'?{white:0}:{}),...(emit?{...(e.white!==undefined?{white:e.white}:{}),amber:e.amber??0,mint:e.mint??0}:ov&&(ov.amber!==undefined||ov.mint!==undefined)?{amber:ov.white??0,mint:ov.white??0}:{})},key=JSON.stringify(values);
+     const protectedColor=args.keepManualColor&&hasColor(ov)&&!levelColors.has(ov);
+     const values=protectedColor?{intensity:args.intensity}:{...(args.intensity===undefined?{}:{intensity:args.intensity}),...cct,color:e.color,...(e.color.toLowerCase()==='#ffffff'?{white:0}:{}),...(emit?{...(e.white!==undefined?{white:e.white}:{}),amber:e.amber??0,mint:e.mint??0}:ov&&(ov.amber!==undefined||ov.mint!==undefined)?{amber:ov.white??0,mint:ov.white??0}:{})},key=JSON.stringify(values);
      if(!sets.has(key))sets.set(key,{ids:[],values});sets.get(key).ids.push(id)}
-    this.inner=true;try{for(const s of sets.values())await this.command('fixture.set',s,{lean:true})}finally{this.inner=false}break;}
+    this.inner=true;try{for(const s of sets.values()){
+     await this.command('fixture.set',s,{lean:true});
+     if(args.keepManualColor&&s.values.color!==undefined)for(const id of s.ids)levelColors.add(buffer[id]);
+    }}finally{this.inner=false}break;}
    case 'point.save':{const given=args.positions??{},ids=args.fixtures??[];if(!ids.length&&!Object.keys(given).length)throw Error('Give fixtures to capture and/or explicit positions');this.ensureIds([...ids,...Object.keys(given)]);
     const live=Object.fromEntries(ids.filter(id=>!given[id]).map(id=>{const f=(this.blind?this.previewFrames:this.frames).find(f=>f.id===id);return [id,{pan:f.pan,tilt:f.tilt}]}));
     this.update(s=>this.upsert(s.points,{id:args.id,name:args.name,positions:{...live,...copy(given)}}));break;}
-   case 'point.recall':{const p=this.show.points.find(p=>p.id===args.id);if(!p)throw Error('Unknown position');if(args.ids)this.ensureIds(args.ids);const ids=Object.keys(p.positions).filter(id=>!args.ids||args.ids.includes(id));if(!ids.length)throw Error('No selected fixture has a pose in this position');const buffer=this.blind?this.blindOverrides:this.overrides;for(const id of ids){buffer[id]={...(buffer[id]??{}),...p.positions[id]};if(!this.blind&&this.release&&!(args.fade??this.show.playback.manualFade??0))delete this.release.frames[id]}this.fadeFrom(ids,args.fade??this.show.playback.manualFade??0);if(this.blind)break;this.fading=null;break;}
+   case 'point.recall':{const p=this.show.points.find(p=>p.id===args.id);if(!p)throw Error('Unknown position');if(args.ids)this.ensureIds(args.ids);const ids=Object.keys(p.positions).filter(id=>!args.ids||args.ids.includes(id));if(!ids.length)throw Error('No selected fixture has a pose in this position');const buffer=this.blind?this.blindOverrides:this.overrides;for(const id of ids){const entry={...(buffer[id]??{}),...p.positions[id]};if(levelColors.has(buffer[id]))levelColors.add(entry);buffer[id]=entry;if(!this.blind&&this.release&&!(args.fade??this.show.playback.manualFade??0))delete this.release.frames[id]}this.fadeFrom(ids,args.fade??this.show.playback.manualFade??0);if(this.blind)break;this.fading=null;break;}
    case 'point.delete':if(this.show.cues.some(c=>c.tracks.some(t=>t.params.pointA===args.id||t.params.pointB===args.id||t.params.points?.includes(args.id))))throw Error('A cue uses this position');this.update(s=>{s.points=s.points.filter(p=>p.id!==args.id)});break;
    case 'group.edit':{
     const g=this.show.groups.find(g=>g.id===args.id);if(!g)throw Error('Unknown group');if(args.add)this.ensureIds(args.add);
@@ -1155,6 +1191,10 @@ export class Engine{
     this.versions.snapshot(this.show,'before-delete');
     this.update(s=>{
      s.fixtures=s.fixtures.filter(f=>!gone.has(f.id));
+     for(const c of s.controllers??[])for(const [key,a] of Object.entries(c.map)){
+      if(!['fixture.intensity','fixture.colors'].includes(a.do))continue;
+      a.ids=a.ids.filter(id=>!gone.has(id));if(!a.ids.length)c.map[key]={do:'none'};
+     }
      s.groups=s.groups.filter(g=>!emptied.has(g.id));for(const g of s.groups){g.fixtures=g.fixtures.filter(id=>!gone.has(id));if(g.children){g.children=g.children.filter(c=>!emptied.has(c));if(!g.children.length)delete g.children}}
      s.groups=s.groups.filter(g=>g.fixtures.length||g.children?.length);
      for(const c of [...s.cues,...(s.scenes??[])]){if(c.look)c.look=c.look.filter(e=>!gone.has(e.id));if(c.tracks)c.tracks=c.tracks.map(t=>t.fixtures?{...t,fixtures:t.fixtures.filter(id=>!gone.has(id))}:t).filter(t=>!t.fixtures||t.fixtures.length)}
@@ -1179,7 +1219,9 @@ export class Engine{
     if(!ids.length)throw Error(`${p.name} is for ${p.profiles.join(', ')}: none of these fixtures`);this.inner=true;try{await this.command('fixture.set',{ids,values:copy(p.values)},{lean:true})}finally{this.inner=false}created={applied:ids,skipped:args.ids.filter(id=>!ids.includes(id))};break;}
    case 'beam.delete':this.update(s=>{s.beamPresets=(s.beamPresets??[]).filter(p=>p.id!==args.id)});break;
    case 'palette.delete':this.update(s=>{s.palettes=s.palettes.filter(p=>p.id!==args.id)});break;
-   case 'page.save':this.update(s=>this.upsert(s.pages,args.page));break;
+   // A page saved without group keeps the group it is in (page.group moves it out), so an edit never drops it from its group.
+   case 'page.save':{const page=copy(args.page),was=this.show.pages.find(p=>p.id===page.id);if(!('group' in args.page)&&was?.group)page.group=was.group;
+    if(page.group&&!(this.show.pageGroups??[]).some(g=>g.id===page.group))throw Error('Unknown page group '+page.group);this.update(s=>this.upsert(s.pages,page));break}
    case 'page.mark':{const page=this.show.pages.find(p=>p.id===args.id);if(!page)throw Error('Unknown page');const want=args.entries&&new Set(args.entries);if(want)for(const e of want)if(!page.cues.some(x=>x.id===e))throw Error('Unknown cue list entry '+e);
     this.update(s=>{for(const e of s.pages.find(p=>p.id===args.id).cues)if(!want||want.has(e.id)){if(args.mark)e.mark=true;else delete e.mark}});created={marked:page.cues.filter(e=>(!want||want.has(e.id))).length,mark:args.mark};break;}
    case 'page.delete':this.update(s=>{s.pages=s.pages.filter(p=>p.id!==args.id)});if(this.stack?.page===args.id)this.stack=null;break;
@@ -1187,8 +1229,31 @@ export class Engine{
    case 'page.move':{const given=['to','before','after'].filter(k=>args[k]!==undefined);if(given.length!==1)throw Error('Give exactly one of to, before or after');
     const from=this.show.pages.findIndex(p=>p.id===args.id);if(from<0)throw Error('Unknown page');const ref=args.before??args.after;
     if(ref!==undefined){if(ref===args.id)throw Error('A page cannot move next to itself');if(!this.show.pages.some(p=>p.id===ref))throw Error('Unknown page '+ref)}
-    this.update(s=>{const [p]=s.pages.splice(s.pages.findIndex(x=>x.id===args.id),1),at=ref===undefined?Math.min(args.to,s.pages.length):s.pages.findIndex(x=>x.id===ref)+(args.after!==undefined?1:0);s.pages.splice(at,0,p)});
+    // With page groups: dropped between two pages of one group it joins that group; moved away from every page of its own
+    // group it leaves it (docs/PAGE-GROUPS.md).
+    this.update(s=>{const [p]=s.pages.splice(s.pages.findIndex(x=>x.id===args.id),1),at=ref===undefined?Math.min(args.to,s.pages.length):s.pages.findIndex(x=>x.id===ref)+(args.after!==undefined?1:0);s.pages.splice(at,0,p);
+     if(s.pageGroups){const prev=s.pages[at-1]?.group,next=s.pages[at+1]?.group;if(prev&&prev===next)p.group=prev;else if(p.group&&prev!==p.group&&next!==p.group)delete p.group}});
     created={order:this.show.pages.map(p=>p.id)};break}
+   case 'page.group':{
+    const ids=[...new Set(args.pages)];for(const x of ids)if(!this.show.pages.some(p=>p.id===x))throw Error('Unknown page '+x);
+    const groups=this.show.pageGroups??[];let gid=args.group;
+    if(gid!==null&&gid!=='new'&&!groups.some(g=>g.id===gid))throw Error('Unknown page group '+gid);
+    if(gid!=='new'&&(args.name!==undefined||args.color!==undefined))throw Error('name and color are for a new group: change a group with page.group.edit');
+    this.update(s=>{const want=new Set(ids),moving=ids.map(x=>s.pages.find(p=>p.id===x));
+     if(gid==='new'){const first=moving[0];gid=shortId('pgroup');(s.pageGroups??=[]).push({id:gid,name:args.name??first.name,color:args.color??first.color??'#8bc9d0'});
+      const at=s.pages.indexOf(first),before=s.pages.slice(0,at).filter(p=>!want.has(p.id)),after=s.pages.slice(at).filter(p=>!want.has(p.id));
+      // A new group starts where its first page was; if that page sat inside another group the new one goes after that group.
+      let cut=0;while(cut<after.length&&before.at(-1)?.group&&after[cut].group===before.at(-1).group)cut++;
+      for(const p of moving)p.group=gid;s.pages=[...before,...after.slice(0,cut),...moving,...after.slice(cut)]}
+     else if(gid===null){for(const p of moving){const g=p.group;if(!g)continue;delete p.group;const rest=s.pages.filter(x=>x!==p),end=rest.findLastIndex(x=>x.group===g);rest.splice(end<0?rest.length:end+1,0,p);s.pages=rest}}
+     else{const rest=s.pages.filter(p=>!want.has(p.id)),end=rest.findLastIndex(p=>p.group===gid);for(const p of moving)p.group=gid;rest.splice(end+1,0,...moving);s.pages=rest}});
+    created={group:gid,order:this.show.pages.map(p=>p.id)};break}
+   case 'page.group.edit':{const g=(this.show.pageGroups??[]).find(x=>x.id===args.id);if(!g)throw Error('Unknown page group '+args.id);
+    this.update(s=>{const grp=s.pageGroups.find(x=>x.id===args.id);
+     if(args.ungroup){for(const p of s.pages)if(p.group===args.id)delete p.group;s.pageGroups=s.pageGroups.filter(x=>x.id!==args.id);return}
+     for(const k of ['name','color'])if(args[k]!==undefined)grp[k]=args[k];for(const k of ['collapsed','flow'])if(args[k]!==undefined){if(args[k])grp[k]=true;else delete grp[k]}
+     if(args.by){const rows=pageRows(s),i=rows.findIndex(r=>r.group===args.id),j=Math.max(0,Math.min(rows.length-1,i+args.by));const [r]=rows.splice(i,1);rows.splice(j,0,r);s.pages=rows.flatMap(r=>r.pages??[r.page])}});
+    created=args.ungroup?{ungrouped:args.id}:{group:copy(this.show.pageGroups.find(x=>x.id===args.id))};break}
    case 'page.timecode':{
     const result=mediaClock(this,args);
     if(['start','seek','sync','released','detached'].includes(result))this.safeTick();
@@ -1197,7 +1262,7 @@ export class Engine{
     if(args.requestId&&this.requests.has(args.requestId))return {ok:true,duplicate:true,runtime:this.runtime()};
     const page=this.show.pages.find(p=>p.id===args.id);if(!page)throw Error('Unknown page');if(!page.cues.length)throw Error('This page has no cues yet');
     let index;if(args.entry){index=page.cues.findIndex(e=>e.id===args.entry);if(index<0)throw Error('Unknown cue list entry')}
-    else if(this.stack?.page===page.id&&this.playback){index=this.stackIndex(page)+1;if(index>=page.cues.length)throw Error('End of cue list')}else index=0;
+    else if(this.stack?.page===page.id&&this.playback){index=this.stackIndex(page)+1;if(index>=page.cues.length){const next=this.flowNext(page);if(!next)throw Error('End of cue list');this.goEntry(next,0,args.fade);created={flowed:next.id};break}}else index=0;
     this.goEntry(page,index,args.fade);
     if(args.requestId){this.requests.set(args.requestId,this.clock());if(this.requests.size>1000)this.requests.delete(this.requests.keys().next().value)}break;}
    case 'preview.cue':{
@@ -1327,12 +1392,12 @@ export class Engine{
  }
 // Modules (docs/MIDI-AND-SOUND.md) are imported only while one is on; when none is, nothing of them exists.
  async syncModules(){
-  const m=this.show.settings.modules??{},on=!!(m.sound?.enabled||m.midi?.enabled||m.joystick?.enabled);
+  const m=this.show.settings.modules??{},on=!!(m.sound?.enabled||m.midi?.enabled||m.joystick?.enabled||m.streamdeck?.enabled);
   if(on&&!this.mods){const v=this.modsVersion?'?v='+this.modsVersion:'',{Modules}=await import('./modules/index.mjs'+v);this.mods=new Modules(this,v)}
   if(this.mods){if(on)await this.mods.apply(m);else{await this.mods.close();this.mods=null;this.log('Modules off')}}
  }
- moduleOff(name){return `The ${{sound:'sound',midi:'MIDI',joystick:'joystick'}[name]??name} module is off: turn it on with modules.set {${name}:{enabled:true}}.`}
- modulesStatus(){const m=this.show.settings.modules??{};return {version:this.modsVersion??0,sound:{enabled:!!m.sound?.enabled,device:m.sound?.device??null,inputs:this.show.audioInputs??[],...(this.mods?.sound?.summary()??{})},midi:{enabled:!!m.midi?.enabled,virtualPort:m.midi?.virtualPort!==false,...(this.mods?.midi?.summary()??{})},joystick:{enabled:!!m.joystick?.enabled,speed:m.joystick?.speed??'normal',invertY:!!m.joystick?.invertY,...(this.mods?.joystick?.summary()??{})},helper:this.mods?.io?.summary()??{running:false}}}
+ moduleOff(name){return `The ${{sound:'sound',midi:'MIDI',joystick:'joystick',streamdeck:'Stream Deck'}[name]??name} module is off: turn it on with modules.set {${name}:{enabled:true}}.`}
+ modulesStatus(){const m=this.show.settings.modules??{};return {version:this.modsVersion??0,sound:{enabled:!!m.sound?.enabled,device:m.sound?.device??null,inputs:this.show.audioInputs??[],...(this.mods?.sound?.summary()??{})},midi:{enabled:!!m.midi?.enabled,virtualPort:m.midi?.virtualPort!==false,...(this.mods?.midi?.summary()??{})},joystick:{enabled:!!m.joystick?.enabled,speed:m.joystick?.speed??'normal',invertY:!!m.joystick?.invertY,...(this.mods?.joystick?.summary()??{})},streamdeck:{enabled:!!m.streamdeck?.enabled,...(this.mods?.streamdeck?.summary()??{brightness:m.streamdeck?.brightness??70,connected:null})},helper:this.mods?.io?.summary()??{running:false}}}
  // What is live, for a resume after a crash or restart (docs/SHOW-SAFETY.md): every running cue with its position, master
  // levels, the programmer and its effects, kills and blackout as well as the scene, page, master, tempo and lock.
  liveSnapshot(){const st=this.stack;return {clean:false,at:new Date().toISOString(),armed:!!this.output.armed,scene:this.scene?.id??null,stack:st?{page:st.page,entry:st.entry}:null,master:this.master,tempo:this.tempo.bpm,locked:this.locked,

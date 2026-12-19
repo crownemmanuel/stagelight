@@ -12,5 +12,8 @@ readline.createInterface({input:process.stdin}).on('line',line=>{
  else if(m.op==='audio.meter')metering=!!m.on;
  // An Extreme 3D Pro on the joystick module; tests inject axis moves themselves.
  else if(m.op==='joystick.open')out({ev:'joystick',connected:true,id:0,name:'Extreme 3D pro',vendor:1133,product:49685});
+ // A Stream Deck MK.2 on the Stream Deck module; tests inject key presses themselves.
+ else if(m.op==='streamdeck.open')out({ev:'streamdeck',connected:true,model:'Stream Deck MK.2',product:128,serial:'FAKE1',cols:5,rows:3,keys:15});
+ else if(m.op==='streamdeck.close')out({ev:'streamdeck',connected:false});
  else if(m.op==='quit')process.exit(0);
 });

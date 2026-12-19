@@ -112,6 +112,17 @@ export function syncGroups(show){
  for(const g of show.groups){if(g.children)g.children=g.children.filter(c=>byId.has(c)&&c!==g.id);if(g.children&&!g.children.length)delete g.children;resolve(g,new Set())}
  return show;
 }
+// Page groups (docs/PAGE-GROUPS.md), as LiveStage keeps scene groups: every group's pages sit together at the place of its
+// first page, page links to missing groups are dropped, and groups with no pages are removed. Run after every show edit.
+export function normalizePageGroups(show){
+ if(!show.pageGroups&&!show.pages?.some(p=>p.group!==undefined))return show;
+ const ids=new Set((show.pageGroups??[]).map(g=>g.id));for(const p of show.pages)if(p.group!==undefined&&!ids.has(p.group))delete p.group;
+ const out=[],placed=new Set();for(const p of show.pages){if(!p.group)out.push(p);else if(!placed.has(p.group)){placed.add(p.group);out.push(...show.pages.filter(x=>x.group===p.group))}}
+ show.pages=out;show.pageGroups=(show.pageGroups??[]).filter(g=>placed.has(g.id));if(!show.pageGroups.length)delete show.pageGroups;
+ return show;
+}
+// Rows of the page list: a loose page, or a group with its pages, top first.
+export function pageRows(show){const rows=[];for(const p of show.pages){const last=rows.at(-1);if(p.group&&last?.group===p.group)last.pages.push(p);else rows.push(p.group?{group:p.group,pages:[p]}:{page:p})}return rows}
 // Attribute families, like the Hog's I/C/P/B record masks: what a cue saved with only some parts records and plays.
 export const ATTRIBUTE_FAMILIES={intensity:['intensity','fog','fan'],color:['color','white','amber','mint','colorWheel','colorWheel2','cct','vcw','hue'],position:['pan','tilt','movementSpeed'],beam:['gobo','goboShake','prism','prismRotation','frost','focus','zoom','opticalMode','rotator','strobe']};
 export function migrate(show){
@@ -125,7 +136,7 @@ export function migrate(show){
  // Cues written with "… at 102.975 BPM" in their notes follow tap tempo at that tempo (docs/MIDI-AND-SOUND.md).
  for(const c of show.cues){if(c.bpm!==undefined)continue;const m=/\bat\s+(\d+(?:\.\d+)?)\s*BPM\b/i.exec(c.description??'');if(m&&+m[1]>=20&&+m[1]<=400)c.bpm=+m[1]}
  show.settings.modules??={sound:{enabled:false},midi:{enabled:false,virtualPort:true}};
- syncGroups(show);
+ syncGroups(show);normalizePageGroups(show);
  // Rêve E-3 warm white from its own colour temperature channel (ch10 = 38: the 3200–3300 K band of Chauvet's chart). Added once
  // where face lights exist and no palette has that id; other fixture types get an approximate 3200 K RGB.
  if(show.fixtures?.some(f=>f.profile==='reveE3')&&Array.isArray(show.palettes)&&!show.palettes.some(p=>p.id==='reve-3200k'))show.palettes.push({id:'reve-3200k',name:'Warm white 3200K',color:'#ffc58a',profiles:[{profile:'reveE3',color:'#000000',amber:0,mint:0,cct:38}]});

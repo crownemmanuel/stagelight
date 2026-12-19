@@ -14,7 +14,7 @@ export function same(a,b){
  const ka=Object.keys(a).filter(k=>a[k]!==undefined),kb=Object.keys(b).filter(k=>b[k]!==undefined);
  return ka.length===kb.length&&ka.every(k=>same(a[k],b[k]));
 }
-const KIND={fixtures:'Fixture',groups:'Group',cues:'Cue',pages:'Page',scenes:'Scene',palettes:'Palette',points:'Position',presets:'Effect',effects:'Effect',beamPresets:'Beam look',triggers:'Trigger',targets:'Target',zones:'Zone',media:'Media',slots:'Master',controllers:'Controller',limits:'Limit',audioInputs:'Input name'};
+const KIND={fixtures:'Fixture',groups:'Group',cues:'Cue',pages:'Page',pageGroups:'Page group',scenes:'Scene',palettes:'Palette',points:'Position',presets:'Effect',effects:'Effect',beamPresets:'Beam look',triggers:'Trigger',targets:'Target',zones:'Zone',media:'Media',slots:'Master',controllers:'Controller',limits:'Limit',audioInputs:'Input name'};
 const TOP={playback:'Playback settings',stage:'Stage',visualizer:'Visualizer',ledWall:'LED wall',masters:'Masters',name:'Show name',parked:'Parked fixtures',modules:'Modules'};
 // "Cue “Verse 1” · duration": readable labels for the change list and the conflict picker.
 function label(path,items){

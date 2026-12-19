@@ -16,8 +16,8 @@ export const BUTTON_ACTION_PATTERN='^(none|next|back|fine|normal|fast|group|home
 // heads (group `audience`, Audience MH7s), 2026-11-20.
 // The base's top row 8 / 10 / 12 are position buttons (8 = home) and its bottom row 7 / 9 / 11 beam buttons, chosen
 // in Settings (operator, 2026-11-20).
-export const DEFAULT_BUTTONS={1:'normal',2:'group',3:'next',4:'back',5:'fast',6:'fine',8:'home'};
-export const DEFAULT_QUICK_GROUP='audience';
+import {DEFAULT_BUTTONS,DEFAULT_QUICK_GROUP} from '../controllers/joystick.mjs';
+export {DEFAULT_BUTTONS,DEFAULT_QUICK_GROUP};
 const HID_BUTTON_PAGE=0x90000;
 // The base dial (throttle) of the Extreme 3D Pro reports HID Generic Desktop Slider (0x10036): +1 at the dial's 0 and −1
 // at its 100 (measured 2026-11-20: +0.99 … −0.96), so the level is flipped and its last 2.5% at each end count as 0/100.

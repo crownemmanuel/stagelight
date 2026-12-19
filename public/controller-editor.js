@@ -2,9 +2,9 @@
 // is drawn from the profile's own control table and mirrors the LEDs StageLight sends; pressing a real control lights
 // it here. Click a control to choose what it does; Test runs it as if pressed. Saved with controller.save, the same
 // command agents use, so the profile travels with the show.
-const NAMES={none:'Nothing','select.group':'Quick select a group','master.kill':'Kill a master’s lights (Solo kills)','bank.kill':'Kill the fader bank master’s lights','selection.intensity':'Selected fixtures · intensity','selection.pan':'Selected heads · pan','selection.tilt':'Selected heads · tilt','master.press':'Press a master','master.release':'Release a master','master.level':'Master level (fader)','master.sound':'Sound trigger on/off (master)','bank.sound':'Sound trigger on/off (fader bank)','bank.press':'Press the fader bank’s master','bank.release':'Release the fader bank’s master','bank.level':'Fader bank level','bank.prev':'Fader bank ◀','bank.next':'Fader bank ▶',scene:'Scene (press again to release)','scene.release':'Release the scene',grand:'Grand master',go:'GO',back:'Back',stop:'Stop all cues',clear:'Clear manual changes',highlight:'Highlight',blackout:'Blackout',tap:'Tap tempo','tempo.nudge':'Nudge the tempo','tempo.half':'Half time','tempo.double':'Double time','tempo.reset':'Back to the cue’s own tempo','tempo.fine':'Fine tempo'};
-const PRESS=['none','select.group','master.press','master.release','master.sound','master.kill','bank.press','bank.release','bank.sound','bank.kill','scene','scene.release','go','back','stop','clear','highlight','blackout','tap','tempo.nudge','tempo.half','tempo.double','tempo.reset','bank.prev','bank.next'];
-const FOR={pad:PRESS,button:PRESS,fader:['none','master.level','bank.level','grand'],knob:['none','master.level','bank.level','grand','selection.intensity','selection.pan','selection.tilt'],encoder:['none','tempo.fine']};
+const NAMES={'palette.intensity':'Palette · intensity','fixture.intensity':'Fixed fixture · intensity','fixture.colors':'Cycle fixture colors',none:'Nothing','select.group':'Quick select a group','master.kill':'Kill a master’s lights (Solo kills)','bank.kill':'Kill the fader bank master’s lights','selection.intensity':'Selected fixtures · intensity','selection.pan':'Selected heads · pan','selection.tilt':'Selected heads · tilt','master.press':'Press a master','master.release':'Release a master','master.level':'Master level (fader)','master.sound':'Sound trigger on/off (master)','bank.sound':'Sound trigger on/off (fader bank)','bank.press':'Press the fader bank’s master','bank.release':'Release the fader bank’s master','bank.level':'Fader bank level','bank.prev':'Fader bank ◀','bank.next':'Fader bank ▶',scene:'Scene (press again to release)','scene.release':'Release the scene',grand:'Grand master',go:'GO',back:'Back',stop:'Stop all cues',clear:'Clear manual changes',highlight:'Highlight',blackout:'Blackout',tap:'Tap tempo','tempo.nudge':'Nudge the tempo','tempo.half':'Half time','tempo.double':'Double time','tempo.reset':'Back to the cue’s own tempo','tempo.fine':'Fine tempo'};
+const PRESS=['none','fixture.colors','select.group','master.press','master.release','master.sound','master.kill','bank.press','bank.release','bank.sound','bank.kill','scene','scene.release','go','back','stop','clear','highlight','blackout','tap','tempo.nudge','tempo.half','tempo.double','tempo.reset','bank.prev','bank.next'];
+const FOR={pad:PRESS,button:PRESS,fader:['none','palette.intensity','fixture.intensity','master.level','bank.level','grand'],knob:['none','palette.intensity','fixture.intensity','master.level','bank.level','grand','selection.intensity','selection.pan','selection.tilt'],encoder:['none','tempo.fine']};
 const W=112,H=74,SHOWS={auto:'Auto',on:'On',off:'Off'};
 import {SWATCHES} from './pad-colors.js';
 export async function openControllerEditor(ctx){
@@ -31,10 +31,25 @@ export async function openControllerEditor(ctx){
    ${colorAt?`<p class="hint">Master ${colorAt} · ${esc(slotName(colorAt))}</p>${swatches(colorAt)}`:'<p class="hint">Pick a number to change that master’s colour. The pads show it, and so does the desk.</p>'}`};
  const panel=()=>{
   const c=st.controls.find(x=>x.id===sel);if(!c)return `<p class="hint">Click any control on the board, or press one on the APC40, to see and change what it does.</p>${desk()}`;const mn=masterFor(c.id);
+  if(['shift','bank-lock'].includes(c.id))return '<h3>'+c.label+'</h3><p class="hint">Reserved · Hold Bank for the APC40 map or Shift + Bank for the joystick map.</p><button class="ghost-button" id="edDesk">Masters on the desk</button>';
   const a=act(c.id),list=FOR[c.kind]??PRESS,needsN=/^(master|bank)\.(press|release|level|sound)$|^scene$/.test(a.do),max=a.do.startsWith('bank.')?8:a.do==='scene'?Math.max(5,st.scenes??5):60;
   return `<h3>${esc(c.label)}</h3><p class="hint">${midiText(c)}</p>${c.kind==='button'||c.kind==='pad'?`<label class="check-row"><input type="checkbox" id="edShift" ${shift?'checked':''}> With Shift held</label>`:''}
    <label class="mini"><span>Does</span><select id="edDo">${list.map(d=>`<option value="${d}" ${a.do===d?'selected':''}>${esc(NAMES[d])}</option>`).join('')}</select></label>
    ${needsN?`<label class="mini"><span>${a.do.startsWith('bank.')?'Fader bank column':a.do==='scene'?'Scene':'Master'}</span><select id="edN">${Array.from({length:max},(_,i)=>`<option value="${i+1}" ${a.n===i+1?'selected':''}>${i+1}</option>`).join('')}</select></label>`:''}
+   <div id="edFixed" hidden>
+    <label class="mini"><span>Map label</span><input id="edMapLabel" maxlength="40" value="${esc(a.label??'')}" placeholder="Automatic"></label>
+    <label id="edPickupRow"><input type="checkbox" id="edPickup" ${a.pickup===false?'':'checked'}> Match brightness first (off can cause jumps)</label>
+    <div id="edPaletteLevel">
+     <label class="mini"><span>Palette</span><select id="edPalette">${(getShow?.()?.palettes??[]).map(p=>`<option value="${esc(p.id)}" ${a.palette===p.id?'selected':''}>${esc(p.name)}</option>`).join('')}</select></label>
+     <label class="mini"><span>Target</span><select id="edTarget"><option value="">Current selection</option>${(getShow?.()?.groups??[]).map(g=>`<option value="${esc(g.id)}" ${a.group===g.id?'selected':''}>${esc(g.name)}</option>`).join('')}</select></label>
+    </div>
+    <label class="mini" id="edFixtureIds"><span>Fixture IDs</span><input id="edIds" placeholder="Comma separated" value="${esc((a.ids??[]).join(', '))}"></label>
+    <div id="edCycle">
+     <label class="mini"><span>Hex colors in order</span><input id="edColors" placeholder="#ffffff, #70bfff" value="${esc((a.colors??[]).join(', '))}"></label>
+     <label><input type="checkbox" id="edToggle" ${a.toggle?'checked':''}> Hardware alternates on and off on successive presses</label>
+    </div>
+    <button id="edFixedSave">Save mapping</button>
+   </div>
    ${a.do==='select.group'?`<label class="mini"><span>Group</span><select id="edGroup"><option value="all" ${a.group==='all'?'selected':''}>All fixtures</option>${(getShow?.()?.groups??[]).map(g=>`<option value="${esc(g.id)}" ${a.group===g.id?'selected':''}>${esc(g.name)}</option>`).join('')}</select></label><p class="hint">Each press selects this group on the desk, like clicking it; the device knobs then work on it. Lit while it is the selection.</p>`:''}
    ${a.do==='tempo.nudge'?`<label class="mini"><span>BPM per press</span><input id="edDelta" type="number" step=".5" min="-20" max="20" value="${a.delta??1}"></label>`:''}
    ${mn?`<label class="field-label">Master ${mn} colour${slotName(mn)?' · '+esc(slotName(mn)):''}</label>${swatches(mn)}`:''}
@@ -61,8 +76,17 @@ export async function openControllerEditor(ctx){
   $$('[data-desk]').forEach(b=>b.onclick=()=>quiet(command('controller.save',{id:'apc40mk2',[b.dataset.desk]:b.dataset.v}).then(reread)));
   const c=st.controls.find(x=>x.id===sel);if(!c)return;const a=act(c.id);
   $('#edDesk').onclick=()=>{sel=null;refreshSide()};
+  if(!$('#edTest'))return;
   if($('#edShift'))$('#edShift').onchange=e=>{shift=e.target.checked;refreshSide()};
-  $('#edDo').onchange=e=>{const d=e.target.value,n=/^(master|bank)\.|^scene$/.test(d)?(a.n??1):undefined,groups=getShow?.()?.groups??[],group=d==='select.group'?(groups.find(g=>g.id==='audience')??groups[0])?.id??'all':undefined;save({[key(c.id)]:{do:d,...(n?{n}:{}),...(d==='tempo.nudge'?{delta:1}:{}),...(group?{group}:{})}})};
+  const fixed=d=>{const palette=d==='palette.intensity',show=palette||d==='fixture.colors'||d==='fixture.intensity';$('#edPickupRow').hidden=!palette&&d!=='fixture.intensity';$('#edPaletteLevel').hidden=!palette;$('#edFixtureIds').hidden=palette;$('#edFixed').hidden=!show;$('#edCycle').hidden=d!=='fixture.colors';$('#edTest').disabled=d!==a.do;return show};
+  fixed(a.do);
+  $('#edFixedSave').onclick=()=>{
+   const split=id=>$(id).value.trim().split(/[,\s]+/).filter(Boolean),d=$('#edDo').value;
+   const label=$('#edMapLabel').value.trim(),base={do:d,...(label?{label}:{})};
+   if(d==='palette.intensity'){const group=$('#edTarget').value;return save({[key(c.id)]:{...base,pickup:$('#edPickup').checked,palette:$('#edPalette').value,...(group?{group}:{})}})}
+   save({[key(c.id)]:{...base,...(d==='fixture.intensity'?{pickup:$('#edPickup').checked}:{}),ids:split('#edIds'),...(d==='fixture.colors'?{colors:split('#edColors'),toggle:$('#edToggle').checked}:{})}});
+  };
+  $('#edDo').onchange=e=>{const d=e.target.value;if(fixed(d))return;const n=/^(master|bank)\.|^scene$/.test(d)?(a.n??1):undefined,groups=getShow?.()?.groups??[],group=d==='select.group'?(groups.find(g=>g.id==='audience')??groups[0])?.id??'all':undefined;save({[key(c.id)]:{do:d,...(n?{n}:{}),...(d==='tempo.nudge'?{delta:1}:{}),...(group?{group}:{})}})};
   if($('#edGroup'))$('#edGroup').onchange=e=>save({[key(c.id)]:{do:'select.group',group:e.target.value}});
   if($('#edN'))$('#edN').onchange=e=>save({[key(c.id)]:{...a,n:+e.target.value}});
   if($('#edDelta'))$('#edDelta').onchange=e=>save({[key(c.id)]:{...a,delta:Math.max(-20,Math.min(20,+e.target.value||1))}});

@@ -6,8 +6,10 @@
 //        level {levels:{id: dBFS}} (follow-mode triggers, ~30 Hz)
 //        meter {input: dBFS, levels:{id: dBFS}, channels?: [dBFS per input channel, only while audio.meter is on]}
 //        (~15 Hz while an input is open) · midi {port, bytes} · error {message}
+// Stream Deck: streamdeck.open/close/keys/brightness in, streamdeck / streamdeck.key out (src/streamdeck.rs).
 // Audio runs in CoreAudio's callback; hits are sent the moment they are detected.
 mod detect;
+mod streamdeck;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use detect::{Band, Detector};
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
@@ -198,6 +200,7 @@ fn main() {
     let mut outputs: HashMap<String, MidiOutputConnection> = HashMap::new();
     let joystick_on = Arc::new(AtomicBool::new(false));
     let mut joystick_started = false;
+    let mut deck: Option<Sender<streamdeck::Cmd>> = None;
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let Ok(line) = line else { break };
@@ -271,6 +274,16 @@ fn main() {
             }
             "joystick.open" => { joystick_on.store(true, Ordering::Relaxed); if !joystick_started { joystick_started = true; joystick_thread(tx.clone(), joystick_on.clone()); } }
             "joystick.close" => joystick_on.store(false, Ordering::Relaxed),
+            "streamdeck.open" => {
+                let b = m["brightness"].as_u64().map(|b| b.min(100) as u8);
+                match &deck {
+                    None => deck = Some(streamdeck::start(tx.clone(), b.unwrap_or(70))),
+                    Some(d) => { let _ = d.send(streamdeck::Cmd::Resume); if let Some(b) = b { let _ = d.send(streamdeck::Cmd::Brightness(b)); } }
+                }
+            }
+            "streamdeck.close" => { if let Some(d) = &deck { let _ = d.send(streamdeck::Cmd::Pause); } }
+            "streamdeck.keys" => { if let Some(d) = &deck { let _ = d.send(streamdeck::Cmd::Keys(streamdeck::parse_keys(&m["keys"]))); } }
+            "streamdeck.brightness" => { if let (Some(d), Some(p)) = (&deck, m["percent"].as_u64()) { let _ = d.send(streamdeck::Cmd::Brightness(p.min(100) as u8)); } }
             "quit" => break,
             _ => {}
         }

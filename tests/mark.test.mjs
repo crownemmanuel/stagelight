@@ -49,3 +49,19 @@ test('MCP: lights_page_mark is listed with its schema',async()=>{
  const t=JSON.parse(out.split('\n')[0]).result.tools.find(x=>x.name==='lights_page_mark');
  assert.ok(t);assert.match(t.description,/move in dark/);assert.deepEqual(t.inputSchema.required.sort(),['id','mark']);
 });
+test('marked dark GO holds the actual orbit aim through zero, then presets without relighting',async()=>{
+ const {e,at,frame}=await setup();
+ const orbit={...hill,look:[],id:'orbit',tracks:[{fixtures:['301'],effect:'orbit',start:0,duration:30,fadeIn:0,fadeOut:0,params:{brightness:1,speed:.4}}]};
+ const dark={...hill,id:'dark',look:[{id:'301',values:{intensity:0,pan:.75,tilt:.15}}]};
+ for(const cue of [orbit,dark])await e.command('cue.save',{cue});
+ await e.command('page.save',{page:{id:'fade',name:'Fade',cues:[orbit,dark,hill].map(c=>({id:c.id,cue:c.id,mark:true,fade:c===dark?2:0,follow:'manual'}))}});
+ const go=entry=>e.command('page.go',{id:'fade',entry});
+ const aim=()=>[frame('301').pan,frame('301').tilt];
+ await go('orbit');at(.2);const early=aim();at(1);const start=aim();assert.notDeepEqual(start,early);
+ await go('dark');
+ for(let i=0;i<=60;i++){at(1+i/30);assert.deepEqual(aim(),start);assert.ok(Math.abs(frame('301').intensity-(1-i/60))<1e-6)}
+ at(3.1);assert.equal(frame('301').intensity,0);assert.deepEqual(aim(),[.75,.15]);
+ at(3.7);assert.equal(frame('301').intensity,0);assert.deepEqual(aim(),[.2,.7]);
+ await go('orbit');at(4);await go('dark');at(4.5);await go('hill');
+ for(const t of [4.6,6,7]){at(t);assert.deepEqual(aim(),[.2,.7]);assert.equal(frame('301').intensity,1)}
+});

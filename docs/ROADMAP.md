@@ -16,7 +16,7 @@ What StageLight does not do yet, roughly in the order the operator's venue is li
 - **Generic MIDI learn.** Any controller (X-Touch, APC mini, Launchpad…) learned onto masters, faders and desk keys; profiles like the APC40 one.
 - **Network MIDI (RTP-MIDI).** The StageLight port on other computers.
 - **ProPresenter's network API.** A non-MIDI way to trigger slides, once its API documentation is checked.
-- **Native Stream Deck.** Today it works through Companion and OSC (`/stagelight/masters/trigger`).
+- **Native Stream Deck.** Done 2026-12-19 for quick cues (docs/STREAM-DECK.md). Still to come: masters or pages on the deck, more models (Mini, +, Neo), test on the operator's deck.
 
 ## Output and venue
 - **sACN output** and merge priority with the Hog.

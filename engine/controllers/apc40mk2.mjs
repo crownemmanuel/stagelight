@@ -76,3 +76,7 @@ export function ledMessage(control,velocity,type=0){
  return velocity?[0x90|channel,m.number,velocity]:[0x80|(m.channel??0),m.number,0];
 }
 export const control=id=>byId.get(id);
+
+const PROFILE='apc40mk2';
+export function profile(show){const saved=(show.controllers??[]).find(c=>c.id===PROFILE);return {id:PROFILE,model:'apc40mk2',name:saved?.name??'APC40 mkII',map:{...DEFAULT_MAP,...saved?.map},deskNumbers:saved?.deskNumbers??'auto',deskColors:saved?.deskColors??'auto',pads:saved?.pads??'auto'}}
+export function quickPads(show,p=profile(show).pads){return p==='quick'||(p==='auto'&&(show.quickCues?.length??0)>0)}

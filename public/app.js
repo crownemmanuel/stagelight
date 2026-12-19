@@ -1,3 +1,4 @@
+import {createControllerViewer} from './controller-viewer.js';
 import {outputRGB,COLOR_WHEELS,fixtureWheel,bandSwatch} from './fixture-colors.js';
 import {wheelEntries,sharedWheelColors} from './wheel-selection.js';
 import {aimAngles} from './aim.js?v=ui-2';
@@ -91,6 +92,7 @@ function ensureStageView(){if(stage?.mode==='reference'){stage.setView('front');
 function setMode(m){if(m==='library'&&mode!=='library')libPeek=false;mode=m;store.set('mode',m);document.body.dataset.mode=m;applySimple();$$('.mode-switch [data-mode]').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.mode===m)));if(m==='show'&&side==='program')side=selected.length?'override':'cues';if(m==='build'&&side==='override')side='program';cancelAlignment();drawAll();applyStageView();paint(runtime)}
 
 // ── Simple view (docs/QUICK-CUES.md) ──
+const controllerViewer=createControllerViewer({command,esc,getShow:()=>show});
 const quick=createQuickCues({$,$$,esc,command,quiet,toast,dialog,confirmDialog,getShow:()=>show,getRuntime:()=>runtime,fillIcons});
 function applySimple(){const on=simpleOn();document.body.classList.toggle('simple',on);$$('#viewSwitch [data-simple]').forEach(b=>b.setAttribute('aria-selected',String((b.dataset.simple==='1')===simple)));const qp=$('#quickPanel');if(qp){qp.hidden=!on;if(on&&show)quick.draw()}}
 function setSimple(v){simple=v;store.set('simple',v?'1':'0');if(v&&side==='override')side='cues';drawAll();applyStageView();paint(runtime)}
@@ -113,7 +115,15 @@ function paintMastersFold(){const b=$('#mastersFold');if(!b)return;const on=simp
 // ── Pages rail ──
 function drawPages(){
  pagesRunKey=null;drawRailTabs();if(railTab==='scenes')return drawScenes();
- $('#pageList').innerHTML=show.pages.map(p=>`<button class="page-tile ${p.id===pageId?'selected':''}" data-page="${esc(p.id)}" style="--page:${esc(p.color??'#8bc9d0')}"><i></i><span><strong>${esc(p.name)}</strong><small>${p.cues.length} cue${p.cues.length===1?'':'s'}</small></span><b class="live-dot" title="Running"></b></button>`).join('')||`<p class="empty">No pages yet.${mode==='build'?'':' Switch to Build to create one.'}</p>`;
+ // Page groups (docs/PAGE-GROUPS.md), like LiveStage's scene groups: a group header, then its pages unless it is folded.
+ const tile=p=>`<button class="page-tile ${p.id===pageId?'selected':''}" data-page="${esc(p.id)}" style="--page:${esc(p.color??'#8bc9d0')}"><i></i><span><strong>${esc(p.name)}</strong><small>${p.cues.length} cue${p.cues.length===1?'':'s'}</small></span><b class="live-dot" title="Running"></b></button>`;
+ const rows=[];for(const p of show.pages){const last=rows.at(-1);if(p.group&&last?.group===p.group)last.pages.push(p);else rows.push(p.group?{group:p.group,pages:[p]}:{page:p})}
+ $('#pageList').innerHTML=rows.map(r=>{if(r.page)return tile(r.page);const g=pageGroup(r.group);if(!g)return r.pages.map(tile).join('');const folded=groupFolded(g),sel=r.pages.some(p=>p.id===pageId);
+  return `<div class="page-group ${folded?'folded':''} ${sel?'has-selected':''}" data-pgroup="${esc(g.id)}" style="--page:${esc(g.color??'#8bc9d0')}"><button class="page-group-head" data-pgroup-head="${esc(g.id)}" aria-expanded="${!folded}" title="Click to ${folded?'unfold':'fold'} · right-click for the group"><span class="caret" data-icon="chevron"></span><span><strong>${esc(g.name)}</strong><small>${r.pages.length} page${r.pages.length===1?'':'s'}${g.flow?' · GO flows on':''}</small></span><b class="live-dot" title="Running"></b></button><div class="page-group-body">${folded?'':r.pages.map(tile).join('')}</div></div>`}).join('')||`<p class="empty">No pages yet.${mode==='build'?'':' Switch to Build to create one.'}</p>`;
+ fillIcons($('#pageList'));
+ $$('[data-pgroup-head]').forEach(b=>{const id=b.dataset.pgroupHead;b.onclick=()=>{foldGroup(id,!groupFolded(pageGroup(id)));drawPages();paint(runtime)};onMenu(b,(x,y)=>openPageGroupMenu(id,x,y));
+  if(mode==='build'){b.ondragover=e=>{if(!e.dataTransfer.types.includes('text/x-stagelight-page'))return;e.preventDefault();b.classList.add('drop-into')};b.ondragleave=()=>b.classList.remove('drop-into');
+   b.ondrop=e=>{b.classList.remove('drop-into');const pid=e.dataTransfer.getData('text/x-stagelight-page');if(!pid)return;e.preventDefault();quiet(command('page.group',{pages:[pid],group:id}))}}});
  $$('[data-page]').forEach(b=>b.onclick=()=>{pageId=b.dataset.page;store.set('page',pageId);standby=null;editingEntry=null;if(mode==='build')side='cues';else if(side!=='override')side='cues';drawPages();drawSide();paint(runtime)});
  $$('[data-page]').forEach(b=>{onMenu(b,(x,y)=>openPageMenu(b.dataset.page,x,y));b.ondblclick=()=>{const p=show.pages.find(p=>p.id===b.dataset.page);if(p)renamePage(p)}});
  if(mode==='build')$$('[data-page]').forEach(b=>{b.draggable=true;b.ondragstart=e=>{e.dataTransfer.setData('text/x-stagelight-page',b.dataset.page);e.dataTransfer.effectAllowed='move';b.classList.add('dragging')};b.ondragend=()=>{b.classList.remove('dragging');$$('.page-tile.drop-before,.page-tile.drop-after').forEach(t=>t.classList.remove('drop-before','drop-after'))};
@@ -438,15 +448,33 @@ function openPageMenu(id,x,y){
  const p=show.pages.find(p=>p.id===id);if(!p)return;const at=show.pages.indexOf(p),last=show.pages.length-1;
  $('#ctxMenu').innerHTML=`<div class="ctx-title">${esc(p.name)}</div>`+ctxItem('open','pages','Open')+ctxItem('go','go','GO first cue',{disabled:!p.cues.length})+'<hr>'+ctxItem('rename','edit','Rename…',{hint:'double-click'})+
   `<div class="ctx-colors" role="group" aria-label="Page colour">${PAGE_COLORS.map(c=>`<button class="dot ${c===p.color?'active':''}" data-ctx-color="${c}" style="background:${c}" aria-label="Colour ${c}"></button>`).join('')}</div>`+
-  (p.cues.length&&p.cues.every(e=>e.mark)?ctxItem('unmark','moon','Stop marking every cue'):ctxItem('mark','moon','Mark every cue (move in dark)',{disabled:!p.cues.length}))+ctxItem('duplicate','copy','Duplicate page')+ctxItem('new','plus','New page')+'<hr>'+ctxItem('top','up','Move to top',{disabled:at===0})+ctxItem('up','up','Move up',{disabled:at===0})+ctxItem('down','down','Move down',{disabled:at===last})+ctxItem('bottom','down','Move to bottom',{disabled:at===last})+'<hr>'+ctxItem('delete','trash','Delete page',{danger:true});
+  (p.cues.length&&p.cues.every(e=>e.mark)?ctxItem('unmark','moon','Stop marking every cue'):ctxItem('mark','moon','Mark every cue (move in dark)',{disabled:!p.cues.length}))+ctxItem('duplicate','copy','Duplicate page')+ctxItem('new','plus','New page')+'<hr>'+
+  (p.group?ctxItem('ungroup','close',`Take out of “${esc(pageGroup(p.group)?.name??'group')}”`):'')+(show.pageGroups??[]).filter(g=>g.id!==p.group).map(g=>`<button role="menuitem" data-ctx-group="${esc(g.id)}"><span data-icon="folder"></span>Move to “${esc(g.name)}”</button>`).join('')+ctxItem('newgroup','plus','New group with this page')+'<hr>'+ctxItem('top','up','Move to top',{disabled:at===0})+ctxItem('up','up','Move up',{disabled:at===0})+ctxItem('down','down','Move down',{disabled:at===last})+ctxItem('bottom','down','Move to bottom',{disabled:at===last})+'<hr>'+ctxItem('delete','trash','Delete page',{danger:true});
  showCtxMenu(x,y);
  $$('#ctxMenu [data-ctx-color]').forEach(b=>b.onclick=()=>{closeMenu();quiet(savePage({...structuredClone(p),color:b.dataset.ctxColor}))});
- runCtx({open:()=>{pageId=id;store.set('page',id);standby=null;editingEntry=null;side='cues';drawPages();drawSide();paint(runtime)},
+ $$('#ctxMenu [data-ctx-group]').forEach(b=>b.onclick=()=>{closeMenu();quiet(command('page.group',{pages:[id],group:b.dataset.ctxGroup}))});
+ runCtx({ungroup:()=>quiet(command('page.group',{pages:[id],group:null})),newgroup:()=>renameDialog('New page group',p.name,name=>command('page.group',{pages:[id],group:'new',name}).then(()=>drawAll()),'Scene 10 · The Law Stands'),open:()=>{pageId=id;store.set('page',id);standby=null;editingEntry=null;side='cues';drawPages();drawSide();paint(runtime)},
   go:()=>{pageId=id;store.set('page',id);drawPages();drawSide();quiet(command('page.go',{id,requestId:uid('ui')}))},
   mark:()=>quiet(command('page.mark',{id,mark:true}).then(()=>toast(`Every cue on ${p.name} is marked: lights get ready in the dark before each cue.`))),
   unmark:()=>quiet(command('page.mark',{id,mark:false}).then(()=>toast(`Cues on ${p.name} no longer move in dark.`))),
   rename:()=>renamePage(p),duplicate:()=>duplicatePage(p),new:newPage,delete:()=>deletePage(p),
   top:()=>movePage(id,{to:0}),up:()=>movePage(id,{to:at-1}),down:()=>movePage(id,{to:at+1}),bottom:()=>movePage(id,{to:last})});
+}
+// Page groups (page.group / page.group.edit, lights_page_group*). Folding is per viewer (browser storage), starting from the
+// group's saved collapsed, so it works under the performance lock and never edits the show.
+const pageGroup=id=>(show.pageGroups??[]).find(g=>g.id===id);
+let foldedGroups=(()=>{try{return JSON.parse(store.get('pageGroupsFolded','{}'))}catch{return {}}})();
+const groupFolded=g=>!!g&&(foldedGroups[g.id]??!!g.collapsed);
+function foldGroup(id,on){foldedGroups[id]=on;store.set('pageGroupsFolded',JSON.stringify(foldedGroups))}
+function openPageGroupMenu(id,x,y){
+ const g=pageGroup(id);if(!g)return;const rows=[];for(const p of show.pages){const last=rows.at(-1);if(!(p.group&&last===p.group))rows.push(p.group??p.id)}const at=rows.indexOf(id),last=rows.length-1;
+ $('#ctxMenu').innerHTML=`<div class="ctx-title">${esc(g.name)}</div>`+ctxItem('fold','chevron',groupFolded(g)?'Unfold':'Fold')+ctxItem('rename','edit','Rename…')+
+  `<div class="ctx-colors" role="group" aria-label="Group colour">${PAGE_COLORS.map(c=>`<button class="dot ${c===g.color?'active':''}" data-ctx-color="${c}" style="background:${c}" aria-label="Colour ${c}"></button>`).join('')}</div>`+
+  ctxItem('flow','go',g.flow?'Stop GO flowing through the group':'GO flows through the group',{hint:g.flow?'on':'off'})+'<hr>'+ctxItem('up','up','Move group up',{disabled:at<=0})+ctxItem('down','down','Move group down',{disabled:at>=last})+'<hr>'+ctxItem('ungroup','close','Ungroup (keep the pages)');
+ showCtxMenu(x,y);
+ const edit=a=>quiet(command('page.group.edit',{id,...a}));
+ $$('#ctxMenu [data-ctx-color]').forEach(b=>b.onclick=()=>{closeMenu();edit({color:b.dataset.ctxColor})});
+ runCtx({fold:()=>{foldGroup(id,!groupFolded(g));drawPages();paint(runtime)},rename:()=>renameDialog('Rename page group',g.name,name=>command('page.group.edit',{id,name})),flow:()=>edit({flow:!g.flow}),up:()=>edit({by:-1}),down:()=>edit({by:1}),ungroup:()=>edit({ungroup:true})});
 }
 // Page order is the list order (page.move, also lights_page_move). In Build the tiles can be dragged: drop on a tile to put the page there.
 function movePage(id,where){quiet(command('page.move',{id,...where}))}
@@ -527,7 +555,9 @@ async function go(entry,live=false){
  const p=page();if(!p)return toast('Choose a page first.');
  if(runtime?.blind?.enabled&&!live){const pv=runtime.preview,from=pv?.page===p.id?p.cues.findIndex(e=>e.id===pv.entry):-1,at=runtime.stack?.page===p.id?runtime.stack.index:-1,id=entry??p.cues[Math.max(from,at)+1]?.id;
   if(!id)return toast('End of the cue list.');await previewCue({page:p.id,entry:id});standby=p.cues[p.cues.findIndex(e=>e.id===id)+1]?.id??null;paint(runtime);return}
- try{cancelAlignment();ensureStageView();await command('page.go',{id:p.id,...(entry?{entry}:{}),requestId:uid('ui')});standby=null;paint(runtime)}catch{}
+ try{cancelAlignment();ensureStageView();const v=await command('page.go',{id:p.id,...(entry?{entry}:{}),requestId:uid('ui')});standby=null;
+  // A flowing page group took GO on to its next page: follow it.
+  if(v?.created?.flowed){pageId=v.created.flowed;store.set('page',pageId);editingEntry=null;drawPages();drawSide()}paint(runtime)}catch{}
 }
 // Preview playback lives in the engine (preview.cue); the stage just chooses which frames to draw.
 async function previewCue(args){try{ensureStageView();await command('preview.cue',args);viewSource='preview';paint(runtime)}catch{}}
@@ -1416,7 +1446,9 @@ async function drawModules(){
   <div class="module-row"><label class="switch"><input type="checkbox" data-module="midi" ${m.midi.enabled?'checked':''}><span></span></label><div><strong>${icon('midi')}MIDI</strong><small>A virtual “StageLight” MIDI port for ProPresenter, and the APC40 mkII.</small>
    ${midi?`<label class="check-row"><input type="checkbox" id="midiVirtual" ${midi.virtualPort?'checked':''}> Virtual port “StageLight”</label><small>APC40 mkII: ${midi.controller?'connected':'not connected'}</small>${['deskNumbers','deskColors'].map(k=>`<label class="mini"><span>${k==='deskNumbers'?'Masters show track numbers 1–8 instead of keys':'Masters show their pad colours'}</span><select data-desk-set="${k}">${[['auto','Auto: while the APC40 is connected'],['on','On'],['off','Off']].map(([v,l])=>`<option value="${v}" ${midi.profile[k]===v?'selected':''}>${l}</option>`).join('')}</select></label>`).join('')}<button class="chip-button" id="editApc"><span data-icon="sliders"></span>Edit APC40 profile…</button>`:''}</div></div>
   <div class="module-row"><label class="switch"><input type="checkbox" data-module="joystick" ${m.joystick.enabled?'checked':''}><span></span></label><div><strong>${icon('joystick')}USB joystick</strong><small>A USB joystick or gamepad steers pan and tilt of the selected moving heads, whichever window is in front. Push forward to tilt up.</small>
-   ${m.joystick.enabled?`<small>${m.joystick.connected?.length?`Connected: ${m.joystick.connected.map(d=>esc(d.name)).join(', ')}`:'No joystick found: plug one in.'}</small><label class="mini"><span>Speed</span><select id="joySpeed">${[['fine','Fine'],['normal','Normal'],['fast','Fast']].map(([v,l])=>`<option value="${v}" ${m.joystick.speed===v?'selected':''}>${l}</option>`).join('')}</select></label><label class="check-row"><input type="checkbox" id="joyInvert" ${m.joystick.invertY?'checked':''}> Invert tilt (pull back to tilt up)</label><label class="mini"><span>Quick-select group (thumb button 2)</span><select id="joyGroup">${(()=>{const cur=m.joystick.quickGroup??'audience',known=cur==='all'||show.groups.some(g=>g.id===cur);return `${known?'':`<option value="${esc(cur)}" selected>${esc(cur)} · not in this show</option>`}<option value="all" ${cur==='all'?'selected':''}>Whole rig</option>${show.groups.map(g=>`<option value="${esc(g.id)}" ${g.id===cur?'selected':''}>${esc(g.name??g.id)}</option>`).join('')}`})()}</select></label><small>Stick: pan/tilt · Hat: zoom (up/down), focus (left/right) · Dial: intensity · 3/4: next/previous head · 6/1/5: Fine/Normal/Fast · 2: quick-select group</small>${joyButtonRows(m.joystick.buttons??{})}`:''}</div></div>${helper}`;
+   ${m.joystick.enabled?`<small>${m.joystick.connected?.length?`Connected: ${m.joystick.connected.map(d=>esc(d.name)).join(', ')}`:'No joystick found: plug one in.'}</small><label class="mini"><span>Speed</span><select id="joySpeed">${[['fine','Fine'],['normal','Normal'],['fast','Fast']].map(([v,l])=>`<option value="${v}" ${m.joystick.speed===v?'selected':''}>${l}</option>`).join('')}</select></label><label class="check-row"><input type="checkbox" id="joyInvert" ${m.joystick.invertY?'checked':''}> Invert tilt (pull back to tilt up)</label><label class="mini"><span>Quick-select group (thumb button 2)</span><select id="joyGroup">${(()=>{const cur=m.joystick.quickGroup??'audience',known=cur==='all'||show.groups.some(g=>g.id===cur);return `${known?'':`<option value="${esc(cur)}" selected>${esc(cur)} · not in this show</option>`}<option value="all" ${cur==='all'?'selected':''}>Whole rig</option>${show.groups.map(g=>`<option value="${esc(g.id)}" ${g.id===cur?'selected':''}>${esc(g.name??g.id)}</option>`).join('')}`})()}</select></label><small>Stick: pan/tilt · Hat: zoom (up/down), focus (left/right) · Dial: intensity · 3/4: next/previous head · 6/1/5: Fine/Normal/Fast · 2: quick-select group</small>${joyButtonRows(m.joystick.buttons??{})}`:''}</div></div>
+  <div class="module-row"><label class="switch"><input type="checkbox" data-module="streamdeck" ${m.streamdeck.enabled?'checked':''}><span></span></label><div><strong>${icon('masters')}Stream Deck</strong><small>An Elgato Stream Deck shows the quick cues on its keys by itself: key 1 is the quick cue on pad 1, left to right, top to bottom. Dim when off, full when on; press to fire.</small>
+   ${m.streamdeck.enabled?`<small>${m.streamdeck.connected?`Connected: ${esc(m.streamdeck.connected.model)} · ${m.streamdeck.keys?.length??0} quick cue${m.streamdeck.keys?.length===1?'':'s'} on its keys${m.streamdeck.offDeck?.length?` · ${m.streamdeck.offDeck.length} on pads past its last key`:''}`:m.streamdeck.unsupported?`${esc(m.streamdeck.unsupported.name)} is not a supported model (Original, v2, MK.2 or XL).`:'No Stream Deck found: plug one in. Quit the Elgato Stream Deck app if it holds the deck.'}</small><label class="mini"><span>Brightness</span><input type="range" id="deckBright" min="10" max="100" step="5" value="${m.streamdeck.brightness??70}"></label>`:''}</div></div>${helper}`;
  fillIcons(el);
  $$('[data-module]').forEach(c=>c.onchange=async()=>{await quiet(command('modules.set',{[c.dataset.module]:{enabled:c.checked}}));setTimeout(drawModules,400)});
  if($('#soundRefresh'))$('#soundRefresh').onclick=()=>drawModules();
@@ -1426,6 +1458,7 @@ async function drawModules(){
  if($('#joySpeed'))$('#joySpeed').onchange=e=>quiet(command('modules.set',{joystick:{enabled:true,speed:e.target.value}}));
  $$('[data-joy-button]').forEach(x=>x.onchange=async()=>{const st=await command('modules.status');await quiet(command('modules.set',{joystick:{enabled:true,buttons:{...(st.joystick.buttons??{}),[x.dataset.joyButton]:x.value}}}))});
  if($('#joyGroup'))$('#joyGroup').onchange=e=>quiet(command('modules.set',{joystick:{enabled:true,quickGroup:e.target.value}}));
+ if($('#deckBright'))$('#deckBright').onchange=e=>quiet(command('modules.set',{streamdeck:{enabled:true,brightness:+e.target.value}}));
  if($('#joyInvert'))$('#joyInvert').onchange=e=>quiet(command('modules.set',{joystick:{enabled:true,invertY:e.target.checked}}));
  if($('#midiVirtual'))$('#midiVirtual').onchange=e=>quiet(command('modules.set',{midi:{enabled:true,virtualPort:e.target.checked}}));
  $$('[data-desk-set]').forEach(x=>x.onchange=()=>quiet(command('controller.save',{id:'apc40mk2',[x.dataset.deskSet]:x.value})));
@@ -1516,6 +1549,8 @@ function paintFirebase(r){
 }
 function openPluginsPage({back}={}){import('./plugins-panel.js').then(({openPlugins})=>openPlugins({dialog,command,quiet,toast,esc,icon,fillIcons,getShow:()=>show,getRuntime:()=>runtime,back}))}
 function firebaseSettings(){settingsDialog();setTimeout(()=>$('#firebaseSection')?.scrollIntoView({block:'start'}),50)}
+// After a pull: the desk forgets what pointed into the old show, then says plainly what this Mac now has. The pop-up comes
+// up on the next turn, after any dialog that started the pull (Restore's confirm, the armed/unsaved way out) has closed.
 function fbAfterPull(r){
  if(!r)return;if(r.did==='conflicts')return mergeDialog({conflicts:r.conflicts,changes:r.changes,from:runtime.firebase?.newer?.from},{resolve:pick=>command('firebase.pull',{choices:pick}).then(x=>{fbAfterPull(x)}),go:'Merge',note:'Push afterwards to send the merged show.'});
  if(r.did!=='nothing'){cancelAlignment();selected=[];group=null;standby=null;editingEntry=null;libCue=null;closeMasterPop();drawAll()}
@@ -1600,8 +1635,6 @@ async function drawFirebase(){
  const saveKeys=()=>{const cfg=$('#fbConfig')?.value.trim(),emu=$('#fbEmulator')?.value.trim()??'';const args={emulator:emu,...(cfg?{config:cfg}:{})};if(!cfg&&st.state==='not-set-up')return toast('Paste the web app config first.');quiet(command('firebase.configure',args).then(drawFirebase))};
  if($('#fbConfigSave'))$('#fbConfigSave').onclick=saveKeys;
  if($('#fbLogin'))$('#fbLogin').onclick=()=>{const email=$('#fbEmail').value.trim(),password=$('#fbPassword').value;if(!email||!password)return toast('Enter the show account\'s email and password.');quiet(command('firebase.login',{email,password}).then(()=>{toast('Signed in to Firebase.');drawFirebase()}))};
-// After a pull: the desk forgets what pointed into the old show, then says plainly what this Mac now has. The pop-up comes
-// up on the next turn, after any dialog that started the pull (Restore's confirm, the armed/unsaved way out) has closed.
  if($('#fbForget'))$('#fbForget').onclick=()=>confirmDialog('Forget the Firebase keys?','This Mac signs out and forgets the project. Versions stay in the cloud.','Forget',()=>command('firebase.configure',{forget:true}).then(firebaseSettings));
  if($('#fbLogout'))$('#fbLogout').onclick=()=>confirmDialog('Sign out of Firebase?','Versions stay in the cloud. Sign in again to push or pull.','Sign out',()=>command('firebase.logout').then(firebaseSettings));
  if($('#fbPush'))$('#fbPush').onclick=fbPush;
@@ -1805,7 +1838,7 @@ function armDialog(){if(runtime.output.armed)return confirmDialog('Turn output o
 // ── 10 Hz paint: readback only, no structural redraws ──
 function paint(r){
  if(!r)return;paintOutputHint(r);paintOutputState();paintRunning(r);
- runtime=r;if(simpleOn())quick.paint(r);paintAgentStatus(r);assistant?.paint(r);paintMasters(r);paintLibrary(r);paintHolds(r);paintFailures(r);paintUndo(r);if(show){paintScene(r);paintTempo(r);paintLock(r);paintTakeover(r);paintResume(r);paintHealth(r);paintHits(r);paintShowFile(r);paintCloud(r);paintFirebase(r)}
+ runtime=r;controllerViewer.paint(r);if(simpleOn())quick.paint(r);paintAgentStatus(r);assistant?.paint(r);paintMasters(r);paintLibrary(r);paintHolds(r);paintFailures(r);paintUndo(r);if(show){paintScene(r);paintTempo(r);paintLock(r);paintTakeover(r);paintResume(r);paintHealth(r);paintHits(r);paintShowFile(r);paintCloud(r);paintFirebase(r)}
  if(show&&r.selection&&r.selection.revision>selectionRevision){const first=!selectionRevision;selectionRevision=r.selection.revision;if(!first||r.selection.ids.length)applySelection(r.selection.ids,r.selection.group)}if(!engineReady){engineReady=true;$('#engineStatus').innerHTML='<i></i>Engine ready'}document.body.classList.toggle('live',r.output.armed);
  setText($('.preview-label'),stage?.mode==='reference'?'Reference render · not live lighting':r.output.armed?'Live view · output on':'Live view · output off');drawPreviewBanner(r);
  stage?.setLedPlaying(!r.output.armed);
@@ -1815,9 +1848,10 @@ function paint(r){
  setText($('#nowTime'),pb&&!r.transition?cueTime(pb):'');setText($('#playState'),pb?(r.transition?`Fading ${(r.transition.duration*(1-r.transition.progress)).toFixed(1)}s`:pb.paused?'Paused':r.output.armed?'Live':'Now playing'):r.output.armed?'Live · idle':'Ready');
  $('#progressBar').style.width=pb?Math.min(100,pb.elapsed/pb.duration*100)+'%':'0';$('#fadeBar').style.width=r.transition?r.transition.progress*100+'%':'0';$('#fadeBar').hidden=!r.transition;
  if(onPage&&standby===stack.entry)standby=null;
- const nextId=standby??(onPage?stack.next?.entry:p?.cues[0]?.id),next=p?.cues.find(e=>e.id===nextId);
+ const flowPage=onPage&&!standby&&stack.next?.page?show.pages.find(x=>x.id===stack.next.page):null;
+ const nextId=standby??(onPage?stack.next?.entry:p?.cues[0]?.id),next=(flowPage??p)?.cues.find(e=>e.id===nextId);
  setText($('#nextName'),next?entryName(next):onPage?'End of list':'—');
- const autoNext=onPage&&!standby&&stack.follow;setText($('#nextMeta'),next?(standby?'Standing by · ':'')+(autoNext?`Auto in ${Math.ceil(stack.follow.remaining)}s`:(onPage&&!standby&&stack.entry?'Manual · waits for GO · ':'')+(next.fade>0?`Fade ${next.fade}s`:'Cut')):'');$('#nextMeta').classList.toggle('auto',!!(next&&autoNext));
+ const autoNext=onPage&&!standby&&stack.follow;setText($('#nextMeta'),next?(standby?'Standing by · ':'')+(flowPage?`Next page · ${flowPage.name} · `:'')+(autoNext?`Auto in ${Math.ceil(stack.follow.remaining)}s`:(onPage&&!standby&&stack.entry?'Manual · waits for GO · ':'')+(next.fade>0?`Fade ${next.fade}s`:'Cut')):'');$('#nextMeta').classList.toggle('auto',!!(next&&autoNext));
  if(simpleOn())paintSimpleHero(r,p,stack,onPage,next,autoNext);
  $('#goButton').disabled=!next;$('#backButton').disabled=!(stack&&stack.index>0);
  const blindGo=!!r.blind?.enabled;if($('#goButton').classList.contains('blind-go')!==blindGo){$('#goButton').classList.toggle('blind-go',blindGo);$('#goButton').lastChild.textContent=blindGo?'PREVIEW':'GO';$('#goButton').title=blindGo?'Blind: GO previews the next cue, not live. Shift+Space or Send to live plays it.':''}
@@ -1825,7 +1859,7 @@ function paint(r){
  const key=[p?.id,stack?.entry,nextId,rev].join('|');
  if(key!==liveKey){liveKey=key;const liveIndex=onPage?stack.index:-1;$$('[data-entry-row]').forEach((row,i)=>{const id=row.dataset.entryRow;row.classList.toggle('live',onPage&&id===stack.entry);row.classList.toggle('standby',id===nextId);row.classList.toggle('done',liveIndex>=0&&i<liveIndex);setText(row.querySelector('.cue-state'),onPage&&id===stack.entry?'LIVE':id===nextId?'NEXT':'')})}
  const liveRow=onPage&&$(`[data-entry-row="${CSS.escape(stack.entry)}"] .cue-progress i`);if(liveRow&&pb)liveRow.style.width=Math.min(100,pb.elapsed/pb.duration*100)+'%';
- if(pagesRunKey!==(stack?.page??'')){pagesRunKey=stack?.page??'';$$('[data-page]').forEach(b=>b.classList.toggle('running',stack?.page===b.dataset.page))}
+ if(pagesRunKey!==(stack?.page??'')){pagesRunKey=stack?.page??'';$$('[data-page]').forEach(b=>b.classList.toggle('running',stack?.page===b.dataset.page));const sg=show?.pages.find(x=>x.id===stack?.page)?.group;$$('[data-pgroup]').forEach(b=>b.classList.toggle('running',b.dataset.pgroup===sg))}
  // Overrides & master
  const overrides=new Set([...Object.keys(progOverrides(r)),...(r.blind?.enabled?[]:r.fx.flatMap(x=>x.fixtures))]).size;$('#saveButton').disabled=!overrides;$('#saveButton').classList.toggle('active',overrides>0);$('#blindButton').classList.toggle('active',!!r.blind?.enabled);const prefs=show?.playback??{clearFade:3,blindFade:2},fadeText=s=>s?`over ${s} s`:'instantly';const clearTitle=(r.blind?.enabled?`Clear${$('#releaseButton').dataset.key??''}: the blind changes ${fadeText(prefs.blindFade)}`:`Clear${$('#releaseButton').dataset.key??''}: fade manual changes back to the running cue ${fadeText(prefs.clearFade)}`);if($('#releaseButton').title!==clearTitle)$('#releaseButton').title=clearTitle;setText($('#overrideCount'),String(overrides));$('#releaseButton').disabled=!overrides;$('#releaseButton').classList.toggle('active',overrides>0);
  if(document.activeElement!==$('#master'))$('#master').value=Math.round(r.master*100);setText($('#masterValue'),Math.round(r.master*100)+'%');
@@ -1947,6 +1981,7 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Meta'){releaseAllMasters();return}
  // Focus left on a field inside a closed dialog (browsers do not always hand it back) must not swallow the desk keys.
  if(!$('#dialog').open){deskLearning=null;if($('#dialog').contains(document.activeElement))document.activeElement.blur()}
+ if(controllerViewer.open())return;
  if(learning){e.preventDefault();learnKey(e);return}
  if(deskLearning){e.preventDefault();learnDeskKey(e);return}
  if(e.metaKey&&!e.altKey&&!e.ctrlKey&&(e.code==='KeyS'||e.code==='KeyO')){e.preventDefault();if($('#dialog').open||!show)return;if(e.code==='KeyO')openDialog();else if(e.shiftKey)saveAsDialog();else saveShow();return}
@@ -2005,7 +2040,7 @@ async function start(){
   $('#popoutButton').onclick=popOutVisualizer;
   // Desktop app: look for a newer release a few seconds after start and every six hours. Nothing installs by itself.
   if(shell){$('[data-menu=update]').hidden=false;setTimeout(()=>checkUpdate(),5000);setInterval(()=>checkUpdate(),6*3600e3)}
-  let streamed=null;const events=new EventSource('/api/events?delta=1');events.onopen=async()=>{try{const s=await fetch('/api/session').then(r=>r.json());if(s.build&&s.build!==build)return location.reload();token=s.token;selectionRevision=0;await refresh()}catch(e){toast('Engine reconnect failed: '+e.message)}};events.onmessage=e=>{try{streamed=mergeRuntime(streamed,JSON.parse(e.data));paint(streamed)}catch(err){console.error('Desk frame failed',err)}};events.onerror=()=>{engineReady=false;$('#engineStatus').innerHTML='<i class="off"></i>Engine offline'};
+  let streamed=null;const events=new EventSource('/api/events?delta=1');events.onopen=async()=>{try{const s=await fetch('/api/session').then(r=>r.json());if(s.build&&s.build!==build)return location.reload();token=s.token;selectionRevision=0;await refresh()}catch(e){toast('Engine reconnect failed: '+e.message)}};events.onmessage=e=>{try{streamed=mergeRuntime(streamed,JSON.parse(e.data));paint(streamed)}catch(err){console.error('Desk frame failed',err)}};events.onerror=()=>{controllerViewer.paint({});engineReady=false;$('#engineStatus').innerHTML='<i class="off"></i>Engine offline'};
  }catch(e){engineReady=false;$('#engineStatus').innerHTML='<i class="off"></i>Engine offline';
   // Started before the engine was up: try again until it answers (the 3D stage is only made once).
   if(!stage){toast('Waiting for the engine… '+e.message,'error');setTimeout(start,3000)}else toast('Could not connect to the engine: '+e.message,'error')}
